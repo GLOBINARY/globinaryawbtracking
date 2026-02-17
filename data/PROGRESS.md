@@ -42,21 +42,20 @@
 
 ## Known / Open
 - DPD print still fails in live test on BO with generic UI message in some scenarios. Need one final backend response-shape alignment from live endpoint behavior.
-- Sameday manual single-AWB status update should be switched to parcel endpoint for precision:
+- Sameday manual single-AWB status update now uses parcel endpoint first for precision:
   - `GET /api/client/parcel/{parcelAwbNumber}/status-history`
-  - keep `status-sync` endpoints for cron/bulk updates.
+  - fallback remains on `status-sync`/`xb-status-sync` for compatibility.
 - DSC status-to-PrestaShop-order-state mapping UI/config is not yet finalized (current status update works, but mapping parity with DPD/Sameday is pending).
 
 ## Next (Planned)
 6. README improvement: keep bilingual documentation (EN + RO) for OSS discoverability and local usability.
-1. Implement Sameday manual status refresh using `/api/client/parcel/{awb}/status-history`.
-2. Keep hourly cron status updates on `status-sync` / `xb-status-sync` with 2h window.
-3. Finalize DPD print response handling after one more live payload capture.
-4. Add DSC status mapping fields in config (same pattern as DPD/Sameday), then wire order-state updates.
-5. End-to-end validation pass for all couriers: issue / cost / print / delete / status / status-mapping.
+1. Keep hourly cron status updates on `status-sync` / `xb-status-sync` with 2h window.
+2. Finalize DPD print response handling after one more live payload capture.
+3. Add DSC status mapping fields in config (same pattern as DPD/Sameday), then wire order-state updates.
+4. End-to-end validation pass for all couriers: issue / cost / print / delete / status / status-mapping.
 
 ## Notes
-- Current version: 1.6.10
+- Current version: 1.6.11
 - ZIP build: `/Users/globinary/apps/globinaryawbtracking/dist/globinaryawbtracking.zip`
 - Local git workflow:
   - `upstream` -> org repo (`GLOBINARY/globinaryawbtracking`)

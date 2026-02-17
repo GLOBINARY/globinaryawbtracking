@@ -22,7 +22,7 @@ class Globinaryawbtracking extends Module
     {
         $this->name = 'globinaryawbtracking';
         $this->tab = 'shipping_logistics';
-        $this->version = '1.6.10';
+        $this->version = '1.6.11';
         $this->author = 'Globinary';
         $this->need_instance = 0;
         $this->bootstrap = true;
@@ -3218,13 +3218,19 @@ public function calculatePrice()
 
     private function getSamedayStatusForAwb($awbNumber)
     {
+        $historyRes = $this->getSamedayStatusFromParcelHistory($awbNumber);
+        if (!empty($historyRes['success'])) {
+            return $historyRes;
+        }
+
+        // Fallback for older/alternative endpoints; useful for cron and legacy accounts.
         $fromTs = time() - 7200;
         $toTs = time();
         $syncRes = $this->requestSamedayStatusSync($fromTs, $toTs);
         if (empty($syncRes['success'])) {
             return array(
                 'success' => false,
-                'message' => (string)($syncRes['message'] ?? $this->l('Nu s-a putut interoga statusul Sameday.')),
+                'message' => (string)($historyRes['message'] ?? $syncRes['message'] ?? $this->l('Nu s-a putut interoga statusul Sameday.')),
             );
         }
 
@@ -3232,7 +3238,7 @@ public function calculatePrice()
         if (!$match) {
             return array(
                 'success' => false,
-                'message' => $this->l('Statusul Sameday nu a fost găsit în fereastra de sincronizare (ultimele 2 ore).'),
+                'message' => $this->l('Statusul Sameday nu a fost găsit pentru AWB-ul selectat.'),
             );
         }
 
@@ -3349,6 +3355,131 @@ public function calculatePrice()
         }
 
         return array('success' => false, 'message' => $lastMessage);
+    }
+
+
+    private function getSamedayStatusFromParcelHistory($awbNumber)
+    {
+        $lastMessage = '';
+        foreach ($this->buildSamedayParcelAwbCandidates($awbNumber) as $candidateAwb) {
+            $resp = $this->requestSamedayApi('GET', '/api/client/parcel/' . urlencode($candidateAwb) . '/status-history', null);
+            if (empty($resp['success'])) {
+                if (!empty($resp['message'])) {
+                    $lastMessage = (string)$resp['message'];
+                }
+                continue;
+            }
+
+            $match = $this->extractSamedayStatusFromHistoryResponse($resp['data'] ?? array());
+            if ($match) {
+                return array(
+                    'success' => true,
+                    'status' => $match['status'] ?? '-',
+                    'operation_code' => (string)($match['operation_code'] ?? ''),
+                );
+            }
+
+            $lastMessage = $this->l('Răspuns invalid de la Sameday pentru status history.');
+        }
+
+        if ($lastMessage === '') {
+            $lastMessage = $this->l('Statusul Sameday nu a fost găsit pentru AWB-ul selectat.');
+        }
+
+        return array('success' => false, 'message' => $lastMessage);
+    }
+
+    private function buildSamedayParcelAwbCandidates($awbNumber)
+    {
+        $raw = trim((string)$awbNumber);
+        if ($raw === '') {
+            return array();
+        }
+
+        $candidates = array($raw);
+
+        if (preg_match('/001$/', $raw)) {
+            $base = substr($raw, 0, -3);
+            if ($base !== '') {
+                $candidates[] = $base;
+            }
+        } else {
+            $candidates[] = $raw . '001';
+        }
+
+        $digitsOnly = preg_replace('/[^0-9]/', '', $raw);
+        if ($digitsOnly !== '') {
+            $candidates[] = $digitsOnly;
+            if (preg_match('/001$/', $digitsOnly)) {
+                $digitsBase = substr($digitsOnly, 0, -3);
+                if ($digitsBase !== '') {
+                    $candidates[] = $digitsBase;
+                }
+            } else {
+                $candidates[] = $digitsOnly . '001';
+            }
+        }
+
+        $unique = array();
+        foreach ($candidates as $candidate) {
+            $candidate = trim((string)$candidate);
+            if ($candidate === '' || isset($unique[$candidate])) {
+                continue;
+            }
+            $unique[$candidate] = true;
+        }
+
+        return array_keys($unique);
+    }
+
+    private function extractSamedayStatusFromHistoryResponse($data)
+    {
+        $summary = isset($data['expeditionStatus']) && is_array($data['expeditionStatus']) ? $data['expeditionStatus'] : array();
+        if (!empty($summary)) {
+            $status = $summary['statusLabel'] ?? $summary['status'] ?? $summary['statusState'] ?? '';
+            $code = $summary['statusId'] ?? $summary['status_id'] ?? $summary['statusCode'] ?? '';
+            if ((string)$status !== '' || (string)$code !== '') {
+                return array(
+                    'status' => (string)$status !== '' ? (string)$status : '-',
+                    'operation_code' => (string)$code,
+                );
+            }
+        }
+
+        $history = isset($data['parcelHistory']) && is_array($data['parcelHistory']) ? $data['parcelHistory'] : array();
+        if (empty($history)) {
+            return null;
+        }
+
+        $latest = null;
+        $latestTs = 0;
+        foreach ($history as $item) {
+            if (!is_array($item)) {
+                continue;
+            }
+            $date = (string)($item['statusDate'] ?? '');
+            $ts = $date !== '' ? (int)strtotime($date) : 0;
+            if ($latest === null || $ts >= $latestTs) {
+                $latest = $item;
+                $latestTs = $ts;
+            }
+        }
+
+        if (!is_array($latest)) {
+            return null;
+        }
+
+        $status = $latest['statusLabel'] ?? $latest['status'] ?? $latest['statusState'] ?? '';
+        $code = $latest['statusId'] ?? $latest['status_id'] ?? $latest['statusCode'] ?? '';
+
+        if ((string)$status === '' && (string)$code === '') {
+            return null;
+        }
+
+        return array(
+            'status' => (string)$status !== '' ? (string)$status : '-',
+            'operation_code' => (string)$code,
+        );
     }
 
     private function extractSamedayStatusFromResponse($data, $awbNumber)
