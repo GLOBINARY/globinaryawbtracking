@@ -22,7 +22,7 @@ class Globinaryawbtracking extends Module
     {
         $this->name = 'globinaryawbtracking';
         $this->tab = 'shipping_logistics';
-        $this->version = '1.6.11';
+        $this->version = '1.6.12';
         $this->author = 'Globinary';
         $this->need_instance = 0;
         $this->bootstrap = true;
@@ -941,22 +941,25 @@ public function hookDisplayAdminOrderTabContent($params)
                 'sms' => $validation['data']['dsc_sms'] ? 1 : 0,
             );
 
-            $responseDsc = $this->requestDscApi('POST', 'https://app.curierdragonstar.ro/awb/send', $payload, $dscCredentials);
-            if (!$responseDsc['success']) {
+            $issueRes = $this->requestDscIssueAwb($payload, $dscCredentials);
+            if (empty($issueRes['success'])) {
                 return json_encode([
                     'success' => false,
-                    'message' => $this->l('Eroare emitere AWB DSC: ') . $responseDsc['message'],
-                    'dsc_debug' => $responseDsc['debug'] ?? [],
+                    'message' => $this->l('Eroare emitere AWB DSC: ') . (string)($issueRes['message'] ?? $this->l('Răspuns invalid de la DSC.')),
+                    'dsc_debug' => $issueRes['debug'] ?? [],
                 ]);
             }
 
-            $dscJson = $responseDsc['data'] ?? array();
-            $mainAwb = (string)($dscJson['awb'] ?? '');
-            if ($mainAwb === '') {
+            $mainAwb = (string)$issueRes['awb'];
+            $confirmRes = $this->confirmDscAwbExists($mainAwb, $dscCredentials);
+            if (empty($confirmRes['success'])) {
                 return json_encode([
                     'success' => false,
-                    'message' => $this->l('AWB DSC nu a fost emis.'),
-                    'dsc_debug' => $responseDsc['debug'] ?? [],
+                    'message' => $this->l('DSC nu a confirmat încă AWB-ul emis. Te rugăm încearcă din nou în câteva secunde.'),
+                    'dsc_debug' => array(
+                        'issue' => $issueRes['debug'] ?? array(),
+                        'confirm' => $confirmRes['debug'] ?? array(),
+                    ),
                 ]);
             }
 
@@ -2161,6 +2164,84 @@ public function calculatePrice()
         }
 
         return array('success' => false, 'message' => $message);
+    }
+
+
+    private function requestDscIssueAwb($payload, $credentials)
+    {
+        $resp = $this->requestDscApi('POST', 'https://app.curierdragonstar.ro/awb/send', $payload, $credentials);
+        if (empty($resp['success'])) {
+            return array(
+                'success' => false,
+                'message' => (string)($resp['message'] ?? $this->l('Eroare emitere AWB DSC.')),
+                'debug' => $resp['debug'] ?? array(),
+            );
+        }
+
+        $httpCode = (int)($resp['debug']['http_code'] ?? 0);
+        if ($httpCode !== 201) {
+            return array(
+                'success' => false,
+                'message' => $this->l('DSC a răspuns neașteptat la emitere (cod HTTP diferit de 201).'),
+                'debug' => $resp['debug'] ?? array(),
+            );
+        }
+
+        $data = (array)($resp['data'] ?? array());
+        $awb = trim((string)($data['awb'] ?? ''));
+        if ($awb === '' || !preg_match('/^[0-9]+$/', $awb)) {
+            return array(
+                'success' => false,
+                'message' => $this->l('DSC a răspuns fără număr AWB valid.'),
+                'debug' => $resp['debug'] ?? array(),
+            );
+        }
+
+        return array(
+            'success' => true,
+            'awb' => $awb,
+            'data' => $data,
+            'debug' => $resp['debug'] ?? array(),
+        );
+    }
+
+    private function confirmDscAwbExists($awb, $credentials, $attempts = 3, $sleepMs = 700)
+    {
+        $attempts = max(1, (int)$attempts);
+        $sleepMs = max(0, (int)$sleepMs);
+        $lastMessage = '';
+        $lastDebug = array();
+
+        for ($i = 0; $i < $attempts; $i++) {
+            $resp = $this->requestDscApi(
+                'GET',
+                'https://app.curierdragonstar.ro/awb/status/' . urlencode((string)$awb),
+                null,
+                $credentials
+            );
+
+            $lastDebug = $resp['debug'] ?? array();
+            if (!empty($resp['success'])) {
+                $data = (array)($resp['data'] ?? array());
+                $status = trim((string)($data['status'] ?? $data['message'] ?? ''));
+                if ($status !== '') {
+                    return array('success' => true, 'debug' => $lastDebug);
+                }
+                $lastMessage = $this->l('DSC nu a întors status pentru AWB după emitere.');
+            } else {
+                $lastMessage = (string)($resp['message'] ?? $this->l('Nu s-a putut confirma AWB-ul emis la DSC.'));
+            }
+
+            if ($i < $attempts - 1 && $sleepMs > 0) {
+                usleep($sleepMs * 1000);
+            }
+        }
+
+        if ($lastMessage === '') {
+            $lastMessage = $this->l('Nu s-a putut confirma AWB-ul emis la DSC.');
+        }
+
+        return array('success' => false, 'message' => $lastMessage, 'debug' => $lastDebug);
     }
 
     private function validateDpdRequest($data)

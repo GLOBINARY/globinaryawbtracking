@@ -45,6 +45,9 @@
 - Sameday manual single-AWB status update now uses parcel endpoint first for precision:
   - `GET /api/client/parcel/{parcelAwbNumber}/status-history`
   - fallback remains on `status-sync`/`xb-status-sync` for compatibility.
+- DSC issue flow now validates strict API confirmation before local save:
+  - requires HTTP `201` + numeric `awb` from `POST /awb/send`
+  - confirms creation via `GET /awb/status/{awb}` with retry before DB insert.
 - DSC status-to-PrestaShop-order-state mapping UI/config is not yet finalized (current status update works, but mapping parity with DPD/Sameday is pending).
 
 ## Next (Planned)
@@ -55,7 +58,7 @@
 4. End-to-end validation pass for all couriers: issue / cost / print / delete / status / status-mapping.
 
 ## Notes
-- Current version: 1.6.11
+- Current version: 1.6.12
 - ZIP build: `/Users/globinary/apps/globinaryawbtracking/dist/globinaryawbtracking.zip`
 - Local git workflow:
   - `upstream` -> org repo (`GLOBINARY/globinaryawbtracking`)
