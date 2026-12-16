@@ -2,7 +2,7 @@
 <module>
     <name>globinaryawbtracking</name>
     <displayName><![CDATA[GLOBINARY AWB Rom&acirc;nia]]></displayName>
-    <version><![CDATA[1.6.19]]></version>
+    <version><![CDATA[1.7.0]]></version>
     <description><![CDATA[AWB multi-curier, urmărire colete, sincronizare status și actualizare comenzi pentru Rom&acirc;nia &mdash; gestionat integral &icirc;n PrestaShop.]]></description>
     <author><![CDATA[Globinary]]></author>
     <tab><![CDATA[shipping_logistics]]></tab>

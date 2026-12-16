@@ -16,13 +16,29 @@ if (!defined('_PS_VERSION_')) {
 
 class Globinaryawbtracking extends Module
 {
+    /** Front office: județ + localitate picker on the address forms (opt-in). */
+    const FO_PICKER_KEY = 'GLOBINARYAWB_FO_LOCALITY_PICKER';
+    /** Front office: phone must be 10 digits starting with 0, spaces etc. stripped (opt-in). */
+    const FO_PHONE_KEY = 'GLOBINARYAWB_FO_PHONE_STRICT';
+    /** Hidden address-form field carrying the DPD site id picked in the FO. */
+    const FO_SITE_FIELD = 'gawb_dpd_site_id';
+
+    /** Hooks used by the front-office address features (registered on install and in upgrade-1.7.0). */
+    const FO_HOOKS = array(
+        'actionFrontControllerSetMedia',
+        'additionalCustomerAddressFields',
+        'actionValidateCustomerAddressForm',
+        'actionObjectAddressAddAfter',
+        'actionObjectAddressUpdateAfter',
+    );
+
     protected $config_form = false;
 
     public function __construct()
     {
         $this->name = 'globinaryawbtracking';
         $this->tab = 'shipping_logistics';
-        $this->version = '1.6.19';
+        $this->version = '1.7.0';
         $this->author = 'Globinary';
         $this->need_instance = 0;
         $this->bootstrap = true;
@@ -89,6 +105,8 @@ class Globinaryawbtracking extends Module
         Configuration::updateValue('GLOBINARYAWB_SAMEDAY_IMPORT_OK', false);
         Configuration::updateValue('GLOBINARYAWB_SAMEDAY_IMPORT_LAST_ERROR', '');
         Configuration::updateValue('GLOBINARYAWB_SAMEDAY_LAST_SYNC', '');
+        Configuration::updateValue(self::FO_PICKER_KEY, false);
+        Configuration::updateValue(self::FO_PHONE_KEY, false);
 
         foreach ($this->getDpdStatusCodes() as $code => $label) {
             Configuration::updateValue($this->getDpdStatusConfigKey($code), '');
@@ -125,7 +143,8 @@ class Globinaryawbtracking extends Module
         $result = parent::install()
             && $this->registerHook('displayAdminOrderTabLink')
             && $this->registerHook('displayAdminOrderTabContent')
-            && $this->registerHook('displayAdminOrderSide');
+            && $this->registerHook('displayAdminOrderSide')
+            && $this->registerHook(self::FO_HOOKS);
 
         if ($prevHandler !== null) {
             restore_error_handler();
@@ -172,6 +191,8 @@ class Globinaryawbtracking extends Module
         Configuration::deleteByName('GLOBINARYAWB_SAMEDAY_IMPORT_OK');
         Configuration::deleteByName('GLOBINARYAWB_SAMEDAY_IMPORT_LAST_ERROR');
         Configuration::deleteByName('GLOBINARYAWB_SAMEDAY_LAST_SYNC');
+        Configuration::deleteByName(self::FO_PICKER_KEY);
+        Configuration::deleteByName(self::FO_PHONE_KEY);
 
         foreach ($this->getDpdStatusCodes() as $code => $label) {
             Configuration::deleteByName($this->getDpdStatusConfigKey($code));
@@ -522,6 +543,30 @@ class Globinaryawbtracking extends Module
                 'desc' => $this->l('Implicit 30 zile. Comenzile mai vechi sunt ignorate automat. Valoare permisă: 1-365.'),
                 'required' => false,
             ),
+            array(
+                'type' => 'switch',
+                'label' => $this->l('Selector județ + localitate în formularul de adresă'),
+                'name' => self::FO_PICKER_KEY,
+                'tab' => 'frontoffice',
+                'is_bool' => true,
+                'desc' => $this->l('Clienții (cont sau vizitator) aleg localitatea din nomenclatorul DPD al județului ales, în checkout și în Contul meu > Adrese. Codul poștal se completează automat unde localitatea are un singur cod. Localitatea trebuie aleasă din listă; adresa nu se poate salva cu o localitate care nu există în nomenclator.'),
+                'values' => array(
+                    array('id' => 'fo_picker_on', 'value' => true, 'label' => $this->l('Activ')),
+                    array('id' => 'fo_picker_off', 'value' => false, 'label' => $this->l('Dezactivat')),
+                ),
+            ),
+            array(
+                'type' => 'switch',
+                'label' => $this->l('Telefon obligatoriu în format 07xxxxxxxx'),
+                'name' => self::FO_PHONE_KEY,
+                'tab' => 'frontoffice',
+                'is_bool' => true,
+                'desc' => $this->l('În formularul de adresă: spațiile, punctele și cratimele se elimină automat, +40 / 0040 devine 0, iar numărul trebuie să aibă 10 cifre și să înceapă cu 0 (ex. 0712 345 678 → 0712345678).'),
+                'values' => array(
+                    array('id' => 'fo_phone_on', 'value' => true, 'label' => $this->l('Activ')),
+                    array('id' => 'fo_phone_off', 'value' => false, 'label' => $this->l('Dezactivat')),
+                ),
+            ),
         );
 
         $orderStates = $this->getOrderStateOptions();
@@ -581,6 +626,7 @@ class Globinaryawbtracking extends Module
                     'dpd' => $this->l('DPD'),
                     'sameday' => $this->l('Sameday'),
                     'dsc' => $this->l('DSC'),
+                    'frontoffice' => $this->l('Front office'),
                 ),
                 'input' => $inputs,
                 'submit' => array(
@@ -619,6 +665,8 @@ class Globinaryawbtracking extends Module
             'GLOBINARYAWB_CRON_SKIP_ORDER_STATES[]' => $this->getCronSkippedOrderStateIds(),
             'GLOBINARYAWB_CRON_LOOKBACK_DAYS' => $this->getCronLookbackDays(),
             'GLOBINARYAWB_SMARTBILL_AUTO' => Configuration::get('GLOBINARYAWB_SMARTBILL_AUTO', false),
+            self::FO_PICKER_KEY => Configuration::get(self::FO_PICKER_KEY, false),
+            self::FO_PHONE_KEY => Configuration::get(self::FO_PHONE_KEY, false),
         );
 
         foreach ($this->getDpdStatusCodes() as $code => $label) {
@@ -637,6 +685,407 @@ class Globinaryawbtracking extends Module
     public function hookDisplayOrderDetail($params)
     {
         return '';
+    }
+
+    /* ------------------------------------------------------------------ */
+    /*  Front office: județ + localitate picker, phone normalisation        */
+    /* ------------------------------------------------------------------ */
+
+    public function isFoLocalityPickerEnabled()
+    {
+        return (bool)Configuration::get(self::FO_PICKER_KEY) && $this->hasDpdSites();
+    }
+
+    public function isFoPhoneStrictEnabled()
+    {
+        return (bool)Configuration::get(self::FO_PHONE_KEY);
+    }
+
+    private function hasDpdSites()
+    {
+        static $has = null;
+        if ($has === null) {
+            // Db::getValue() appends its own LIMIT 1.
+            $has = (bool)Db::getInstance()->getValue('SELECT 1 FROM `' . _DB_PREFIX_ . 'globinary_awb_dpd_sites`');
+        }
+
+        return $has;
+    }
+
+    /** Address forms live on these two front controllers (checkout and My account > Addresses). */
+    private function isFoAddressPage()
+    {
+        $controller = $this->context->controller;
+
+        return $controller instanceof FrontController
+            && in_array((string)($controller->php_self ?? ''), array('order', 'address'), true);
+    }
+
+    public function hookActionFrontControllerSetMedia($params)
+    {
+        if (!$this->isFoAddressPage()) {
+            return;
+        }
+        $picker = $this->isFoLocalityPickerEnabled();
+        $phone = $this->isFoPhoneStrictEnabled();
+        if (!$picker && !$phone) {
+            return;
+        }
+
+        Media::addJsDef(array('gawbFo' => array(
+            'picker' => $picker,
+            'phone' => $phone,
+            'countryId' => (int)Country::getByIso('RO'),
+            'siteField' => self::FO_SITE_FIELD,
+            'url' => $this->context->link->getModuleLink($this->name, 'localities', array(), true),
+            'i18n' => array(
+                'chooseCounty' => $this->l('Alegeți mai întâi județul'),
+                'loading' => $this->l('Se încarcă localitățile...'),
+                'noMatch' => $this->l('Nu am găsit localitatea în listă. Verificați scrierea și alegeți localitatea din listă.'),
+                'notPicked' => $this->getCityPickErrorMessage(),
+                'hint' => $this->l('Începeți să scrieți și alegeți din listă'),
+                'results' => $this->l('%d localități găsite'),
+                'phoneInvalid' => $this->getPhoneErrorMessage(),
+            ),
+        )));
+        $this->context->controller->registerStylesheet(
+            'module-globinaryawbtracking-fo-address',
+            'modules/' . $this->name . '/views/css/front-address.css',
+            array('media' => 'all', 'priority' => 200)
+        );
+        $this->context->controller->registerJavascript(
+            'module-globinaryawbtracking-fo-address',
+            'modules/' . $this->name . '/views/js/front-address.js',
+            array('position' => 'bottom', 'priority' => 200)
+        );
+    }
+
+    /**
+     * Puts Județ before Localitate and the postcode after it (the RO address format lists them the
+     * other way round), and adds the hidden DPD site id field. Only the FO formatter calls this hook,
+     * so invoices, e-mails and the BO keep the stored address format.
+     *
+     * @param array $params ['fields' => &FormField[]]
+     */
+    public function hookAdditionalCustomerAddressFields($params)
+    {
+        if (!$this->isFoLocalityPickerEnabled() || !isset($params['fields']) || !is_array($params['fields'])) {
+            return array();
+        }
+
+        $format = &$params['fields'];
+        if (isset($format['id_state'], $format['city'])) {
+            $group = array('id_state', 'city');
+            if (isset($format['postcode'])) {
+                $group[] = 'postcode';
+            }
+            $present = array_values(array_intersect(array_keys($format), $group));
+            $first = $present[0];
+            $reordered = array();
+            foreach ($format as $key => $field) {
+                if (in_array($key, $group, true)) {
+                    if ($key === $first) {
+                        foreach ($group as $groupKey) {
+                            $reordered[$groupKey] = $format[$groupKey];
+                        }
+                    }
+                    continue;
+                }
+                $reordered[$key] = $field;
+            }
+            $format = $reordered;
+        }
+
+        $field = new FormField();
+        $field->setName(self::FO_SITE_FIELD);
+        $field->setType('hidden');
+        $siteId = $this->getEditedAddressSiteId();
+        $field->setValue($siteId ? (string)$siteId : '');
+
+        return array($field);
+    }
+
+    /** DPD site id stored for the address being edited (only the customer's own address). */
+    private function getEditedAddressSiteId()
+    {
+        $idAddress = (int)Tools::getValue('id_address');
+        if (!$idAddress || empty($this->context->customer->id)) {
+            return 0;
+        }
+        $address = new Address($idAddress);
+        if (!Validate::isLoadedObject($address) || (int)$address->id_customer !== (int)$this->context->customer->id) {
+            return 0;
+        }
+
+        return $this->getAddressDpdSiteId($address);
+    }
+
+    /**
+     * Phone: strip everything but digits, turn +40 / 0040 into 0, require 07xxxxxxxx-style 10 digits.
+     * City: store the DPD spelling of the picked locality. Unknown localities stay as typed (soft check).
+     * Field errors are enough: AbstractForm::validate() fails on any of them.
+     *
+     * @param array $params ['form' => CustomerAddressForm]
+     */
+    public function hookActionValidateCustomerAddressForm($params)
+    {
+        if (empty($params['form'])) {
+            return;
+        }
+        $form = $params['form'];
+
+        if ($this->isFoPhoneStrictEnabled()) {
+            foreach (array('phone', 'phone_mobile') as $name) {
+                $field = $form->getField($name);
+                if (!$field || trim((string)$field->getValue()) === '') {
+                    continue;
+                }
+                $normalized = self::normalizeRoPhone((string)$field->getValue());
+                $field->setValue($normalized);
+                if (!self::isValidRoPhone($normalized)) {
+                    $field->addError($this->getPhoneErrorMessage());
+                }
+            }
+        }
+
+        if ($this->isFoLocalityPickerEnabled()) {
+            $city = $form->getField('city');
+            $state = $form->getField('id_state');
+            $country = $form->getField('id_country');
+            if ($city && $state && (!$country || (int)$country->getValue() === (int)Country::getByIso('RO'))) {
+                $site = $this->resolveDpdSite((string)$city->getValue(), (int)$state->getValue(), (int)Tools::getValue(self::FO_SITE_FIELD));
+                // Store the DPD spelling, unless the text is more precise than DPD (e.g. "Sector 3" in Bucuresti).
+                if ($site && $this->normalizeDpdCityForMatch($site['name']) === $this->normalizeDpdCityForMatch((string)$city->getValue())) {
+                    $city->setValue($this->formatLocalityName($site['name']));
+                }
+                $hidden = $form->getField($this->name . '_' . self::FO_SITE_FIELD);
+                if ($hidden) {
+                    $hidden->setValue($site ? (string)(int)$site['id'] : '');
+                }
+                // Strict: the locality must be one of the county's DPD localities (picked from the list).
+                if (!$site && trim((string)$city->getValue()) !== '' && $this->getDpdRegionForState((int)$state->getValue()) !== '') {
+                    $city->addError($this->getCityPickErrorMessage());
+                }
+            }
+        }
+    }
+
+    public function hookActionObjectAddressAddAfter($params)
+    {
+        $this->syncAddressDpdSite($params['object'] ?? null);
+    }
+
+    public function hookActionObjectAddressUpdateAfter($params)
+    {
+        $this->syncAddressDpdSite($params['object'] ?? null);
+    }
+
+    /**
+     * Keeps globinary_awb_address_site in line with the saved address: the FO-picked site when it
+     * still matches the city/county, otherwise a unique name match in the county, otherwise nothing.
+     * Also runs for BO edits, so a stale mapping never survives a changed city.
+     */
+    private function syncAddressDpdSite($address)
+    {
+        if (!($address instanceof Address) || !$address->id || !Configuration::get(self::FO_PICKER_KEY)) {
+            return;
+        }
+        $db = Db::getInstance();
+        $table = _DB_PREFIX_ . 'globinary_awb_address_site';
+        $roId = (int)Country::getByIso('RO');
+
+        $site = null;
+        if ((int)$address->id_country === $roId && $this->hasDpdSites()) {
+            $posted = $this->isFoAddressPage() ? (int)Tools::getValue(self::FO_SITE_FIELD) : 0;
+            if (!$posted) {
+                $posted = (int)$db->getValue('SELECT `dpd_site_id` FROM `' . $table . '` WHERE `id_address` = ' . (int)$address->id);
+            }
+            $site = $this->resolveDpdSite((string)$address->city, (int)$address->id_state, $posted);
+        }
+
+        if ($site) {
+            $db->execute('REPLACE INTO `' . $table . '` (`id_address`, `dpd_site_id`, `date_upd`) VALUES ('
+                . (int)$address->id . ', ' . (int)$site['id'] . ', "' . pSQL(date('Y-m-d H:i:s')) . '")');
+        } else {
+            $db->delete('globinary_awb_address_site', '`id_address` = ' . (int)$address->id);
+        }
+    }
+
+    /**
+     * DPD site id for an address, only while it still matches the address city and county.
+     *
+     * @param Address|null $address
+     * @return int
+     */
+    public function getAddressDpdSiteId($address)
+    {
+        if (!($address instanceof Address) || !$address->id) {
+            return 0;
+        }
+        $siteId = (int)Db::getInstance()->getValue('SELECT `dpd_site_id` FROM `' . _DB_PREFIX_
+            . 'globinary_awb_address_site` WHERE `id_address` = ' . (int)$address->id);
+        if (!$siteId) {
+            return 0;
+        }
+        $site = $this->getDpdSiteById($siteId);
+        if (!$site || !$this->siteMatches($site, (string)$address->city, $this->getDpdRegionForState((int)$address->id_state))) {
+            return 0;
+        }
+
+        return $siteId;
+    }
+
+    /**
+     * The DPD site for a city typed/picked in a county: the given id if it matches, else the only
+     * site in that county with that name. Null when unknown or ambiguous.
+     */
+    private function resolveDpdSite($city, $idState, $siteId = 0)
+    {
+        $region = $this->getDpdRegionForState($idState);
+        if ($region === '' || trim($city) === '') {
+            return null;
+        }
+        if ($siteId) {
+            $site = $this->getDpdSiteById($siteId);
+            if ($site && $this->siteMatches($site, $city, $region)) {
+                return $site;
+            }
+        }
+
+        $target = $this->normalizeDpdCityForMatch($city);
+        $sites = (array)$this->getDpdSitesByRegion($region);
+        if (count($sites) === 1) {
+            return $this->getDpdSiteById((int)$sites[0]['id']);
+        }
+        $found = array();
+        foreach ($sites as $site) {
+            if ($this->normalizeDpdCityForMatch($site['name']) === $target) {
+                $found[] = $site;
+            }
+        }
+
+        return count($found) === 1 ? $this->getDpdSiteById((int)$found[0]['id']) : null;
+    }
+
+    private function siteMatches(array $site, $city, $region)
+    {
+        if ($region === '' || (string)$site['region'] !== $region) {
+            return false;
+        }
+        // Counties with a single DPD locality (Bucuresti): any city text there (e.g. "Sector 3") is that site.
+        if ($this->countDpdSitesInRegion($region) === 1) {
+            return true;
+        }
+
+        return $this->normalizeDpdCityForMatch($site['name']) === $this->normalizeDpdCityForMatch($city);
+    }
+
+    private function countDpdSitesInRegion($region)
+    {
+        static $counts = array();
+        if (!isset($counts[$region])) {
+            $counts[$region] = (int)Db::getInstance()->getValue('SELECT COUNT(*) FROM `' . _DB_PREFIX_
+                . 'globinary_awb_dpd_sites` WHERE `region` = "' . pSQL($region) . '"');
+        }
+
+        return $counts[$region];
+    }
+
+    /** DPD region (e.g. "BISTRITA-NASAUD") for a PrestaShop state id, '' when none. */
+    public function getDpdRegionForState($idState)
+    {
+        static $regions = null;
+        static $cache = array();
+        $idState = (int)$idState;
+        if (!$idState) {
+            return '';
+        }
+        if (isset($cache[$idState])) {
+            return $cache[$idState];
+        }
+        if ($regions === null) {
+            $regions = array();
+            foreach ((array)Db::getInstance()->executeS('SELECT DISTINCT `region` FROM `' . _DB_PREFIX_ . 'globinary_awb_dpd_sites`') as $row) {
+                $regions[$this->normalizeDpdCityForMatch($row['region'])] = $row['region'];
+            }
+        }
+        $stateName = (string)Db::getInstance()->getValue('SELECT `name` FROM `' . _DB_PREFIX_ . 'state` WHERE `id_state` = ' . $idState);
+        $key = $this->normalizeDpdCityForMatch($stateName);
+
+        return $cache[$idState] = ($key !== '' && isset($regions[$key])) ? $regions[$key] : '';
+    }
+
+    /**
+     * Localities of one county for the FO picker: [id, name, municipality, postcode, isTown].
+     * The postcode is only given for localities with a single postcode (no street nomenclature).
+     */
+    public function getFoLocalities($idState)
+    {
+        $region = $this->getDpdRegionForState($idState);
+        if ($region === '') {
+            return array();
+        }
+        $rows = Db::getInstance()->executeS('
+            SELECT `id`, `name`, `municipality`, `post_code`, `address_nomenclature`, `type`
+            FROM `' . _DB_PREFIX_ . 'globinary_awb_dpd_sites`
+            WHERE `region` = "' . pSQL($region) . '"
+            ORDER BY `name` ASC
+        ');
+        $items = array();
+        foreach ((array)$rows as $row) {
+            $items[] = array(
+                (int)$row['id'],
+                $this->formatLocalityName($row['name']),
+                $this->formatLocalityName((string)$row['municipality']),
+                (int)$row['address_nomenclature'] === 0 ? (string)$row['post_code'] : '',
+                strpos((string)$row['type'], 'or') === 0 ? 1 : 0,
+            );
+        }
+
+        return $items;
+    }
+
+    /** "CAMPULUNG MOLDOVENESC" -> "Campulung Moldovenesc", "COM. ALBESTI-PALEOLOGU" -> "Com. Albesti-Paleologu". */
+    public function formatLocalityName($name)
+    {
+        $name = Tools::strtolower(trim((string)$name));
+
+        $name = preg_replace_callback('/(^|[\s\-\.\(])([a-z])/u', function ($m) {
+            return $m[1] . Tools::strtoupper($m[2]);
+        }, $name);
+
+        // Romanian connectors stay lowercase inside a name: "Curtea de Arges", "Sat de Sus", "Valea lui Mihai".
+        return preg_replace_callback('/(?<=\s)(De|Din|La|Pe|Cu|Sub|Lui|Si)(?=\s)/u', function ($m) {
+            return Tools::strtolower($m[1]);
+        }, $name);
+    }
+
+    /** "0712 345 678" -> "0712345678", "+40 712 345 678" / "0040712345678" -> "0712345678". */
+    public static function normalizeRoPhone($phone)
+    {
+        $digits = preg_replace('/\D+/', '', (string)$phone);
+        if (strpos($digits, '0040') === 0) {
+            $digits = '0' . substr($digits, 4);
+        } elseif (strpos($digits, '40') === 0 && strlen($digits) === 11) {
+            $digits = '0' . substr($digits, 2);
+        }
+
+        return $digits;
+    }
+
+    public static function isValidRoPhone($phone)
+    {
+        return (bool)preg_match('/^0\d{9}$/', (string)$phone);
+    }
+
+    private function getCityPickErrorMessage()
+    {
+        return $this->l('Alegeți localitatea din listă (scrieți primele litere și selectați-o).');
+    }
+
+    private function getPhoneErrorMessage()
+    {
+        return $this->l('Numărul de telefon trebuie să aibă 10 cifre și să înceapă cu 0, de exemplu 0712345678.');
     }
 
     public function hookDisplayAdminOrderTabLink($params)
@@ -797,6 +1246,7 @@ public function hookDisplayAdminOrderTabContent($params)
             'address' => $deliveryAddress,
             'state_name' => $stateName,
             'city_name' => $cityName,
+            'dpd_site_id' => $this->getAddressDpdSiteId($deliveryAddress),
             'total_weight' => $totalWeight,
             'max_height' => $maxHeight,
             'max_width' => $maxWidth,
@@ -1337,6 +1787,13 @@ public function hookDisplayAdminOrderTabContent($params)
         }
         if ($selectedCounty === '' && !empty($countyList)) {
             $selectedCounty = $countyList[0];
+        }
+        // A DPD site id (stored when the customer picked the locality in the FO) wins over the county text.
+        if (is_numeric($dpdCity)) {
+            $pickedSite = $this->getDpdSiteById((int)$dpdCity);
+            if ($pickedSite && !empty($pickedSite['region'])) {
+                $selectedCounty = $pickedSite['region'];
+            }
         }
 
         $cityRows = $db->executeS('SELECT `id`, `name`, `municipality` FROM `' . _DB_PREFIX_ . 'globinary_awb_dpd_sites` WHERE `region` = "' . pSQL($selectedCounty) . '" ORDER BY `name` ASC');

@@ -523,7 +523,7 @@ function renderExtraPackages() {
 	        setAwbButtonsEnabled(canEnableAwbButtons());
 
         function getRightSiteId() {
-            let dpdCity = "{$city_name}";
+            let dpdCity = "{if !empty($dpd_site_id)}{$dpd_site_id|intval}{else}{$city_name}{/if}";
             let dpdCounty = "{$state_name}";
 
             $.ajax({

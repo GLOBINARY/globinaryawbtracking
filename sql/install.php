@@ -113,6 +113,13 @@ $sql[] = 'CREATE TABLE IF NOT EXISTS `' . _DB_PREFIX_ . 'globinary_awb_sameday_s
     INDEX `idx_sameday_id` (`sameday_id`)
 ) ENGINE=' . _MYSQL_ENGINE_ . ' DEFAULT CHARSET=utf8;';
 
+$sql[] = 'CREATE TABLE IF NOT EXISTS `' . _DB_PREFIX_ . 'globinary_awb_address_site` (
+    `id_address` INT(10) UNSIGNED NOT NULL,
+    `dpd_site_id` BIGINT(20) NOT NULL,
+    `date_upd` DATETIME NOT NULL,
+    PRIMARY KEY (`id_address`)
+) ENGINE=' . _MYSQL_ENGINE_ . ' DEFAULT CHARSET=utf8;';
+
 foreach ($sql as $query) {
     if (Db::getInstance()->execute($query) == false) {
         die('SQL Error: ' . Db::getInstance()->getMsgError());
