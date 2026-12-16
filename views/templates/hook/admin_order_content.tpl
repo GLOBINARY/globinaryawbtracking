@@ -16,13 +16,7 @@
                     <div class="col-6 form-group mb-2">
                         <label class="mb-1">{l s='Nume:' mod='globinaryawbtracking'}</label>
                         <input type="text" name="dpd_client_name" class="form-control form-control-sm"
-                                {if isset($address)}
-                                    {if $address->company}
-                                        value="{$address->company} ({$address->firstname} {$address->lastname})"
-                                    {else}
-                                        value="{$address->firstname} {$address->lastname}"
-                                    {/if}
-                                {/if}
+                               value="{if isset($awb_recipient_name)}{$awb_recipient_name}{/if}"
                                required>
                     </div>
                     <div class="col-6 form-group mb-2">
@@ -72,6 +66,9 @@
                         <label class="mb-1">{l s='Pachete:' mod='globinaryawbtracking'}</label>
                         <input type="number" name="dpd_parcels_count" class="form-control form-control-sm" value="1"
                                min="1" required>
+                        <div id="dpd-parcels-limit-alert" class="small text-danger mt-1" style="display:none;">
+                            {l s='DPD permite maximum 10 pachete pe un AWB.' mod='globinaryawbtracking'}
+                        </div>
                     </div>
                     <div class="col-4 form-group mb-2">
                         <label class="mb-1">{l s='H (cm):' mod='globinaryawbtracking'}</label>
@@ -91,7 +88,7 @@
                     <div class="col-6 form-group mb-2">
                         <label class="mb-1">{l s='Greutate (kg):' mod='globinaryawbtracking'}</label>
                         <input type="number" name="dpd_total_weight" class="form-control form-control-sm"
-                               value="{$total_weight|floatval}" step="0.01" min="0.1" required>
+                               value="{$total_weight|floatval}" step="1" min="1" required>
                     </div>
                     <div class="col-6 form-group mb-2">
                         <label class="mb-1">{l s='Observații:' mod='globinaryawbtracking'}</label>
@@ -121,56 +118,91 @@
                             </div>
                         </div>
                     </div>
-                    <div class="col-6 form-group mb-2">
-                        <div class="form-check mb-1">
-                            <input class="form-check-input" type="checkbox" name="dpd_private_person"
-                                   id="dpd_private_person" value="1"
-                                    {if isset($address)}
-                                        {if !$address->company}
-                                            checked
-                                        {/if}
-                                    {else}
-                                        checked
-                                    {/if}
-                            >
-                            <label class="form-check-label"
-                                   for="dpd_private_person">{l s='Pers. fizică' mod='globinaryawbtracking'}</label>
-                        </div>
-                        <div class="form-check mb-1">
-                            <input class="form-check-input" type="checkbox" name="dpd_saturday_delivery"
-                                   id="dpd_saturday_delivery" value="1">
-                            <label class="form-check-label"
-                                   for="dpd_saturday_delivery">{l s='Sâmbătă' mod='globinaryawbtracking'}</label>
-                        </div>
-                        <div class="form-check mb-1">
-                            <input class="form-check-input" type="checkbox" name="dpd_insurance" id="dpd_insurance"
-                                   value="1">
-                            <label class="form-check-label"
-                                   for="dpd_insurance">{l s='Asigurare' mod='globinaryawbtracking'}</label>
-                        </div>
-                        <div class="form-check">
-                            <input class="form-check-input" type="checkbox" name="dpd_fragile" id="dpd_fragile"
-                                   value="1">
-                            <label class="form-check-label"
-                                   for="dpd_fragile">{l s='Fragil' mod='globinaryawbtracking'}</label>
-                        </div>
-                        <div class="form-check mt-1">
-                            <input class="form-check-input" type="checkbox" name="dpd_open_package"
-                                   id="dpd_open_package" value="1">
-                            <label class="form-check-label"
-                                   for="dpd_open_package">{l s='Deschidere colet' mod='globinaryawbtracking'}</label>
-                        </div>
-                        <div class="form-check mt-1">
-                            <input class="form-check-input" type="checkbox" name="dsc_urgency" id="dsc_urgency"
-                                   value="1">
-                            <label class="form-check-label"
-                                   for="dsc_urgency">{l s='DSC Tarif Urgență' mod='globinaryawbtracking'}</label>
-                        </div>
-                        <div class="form-check mt-1">
-                            <input class="form-check-input" type="checkbox" name="dsc_sms" id="dsc_sms" value="1">
-                            <label class="form-check-label"
-                                   for="dsc_sms">{l s='DSC SMS' mod='globinaryawbtracking'}</label>
-                        </div>
+                </div>
+            </div>
+        </div>
+        <style>
+            #globinary-awb-content .gi-opt-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: .5rem; }
+            #globinary-awb-content .gi-opt { position: relative; display: flex; align-items: center; border: 1px solid #dfe3e8; border-radius: 6px; background: #fff; transition: border-color .15s, background-color .15s; }
+            #globinary-awb-content .gi-opt:hover { border-color: #b8c2cc; }
+            #globinary-awb-content .gi-opt:has(input:checked) { border-color: #25b9d7; background: #eefafd; }
+            #globinary-awb-content .gi-opt input[type=checkbox] { margin: 0 0 0 .7rem; flex: 0 0 auto; cursor: pointer; }
+            #globinary-awb-content .gi-opt label { display: flex; align-items: center; flex: 1 1 auto; gap: .5rem; margin: 0; padding: .45rem .7rem .45rem .5rem; cursor: pointer; font-weight: 400; }
+            #globinary-awb-content .gi-opt-text { flex: 1 1 auto; white-space: nowrap; }
+            #globinary-awb-content .gi-opt-icons { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+            #globinary-awb-content .gi-opt-icons img { display: inline-block !important; width: 14px; height: 14px; max-width: none; margin: 0; }
+            #globinary-awb-content #dpd-insured-value-wrapper { padding: 0 .7rem; cursor: text; }
+            #globinary-awb-content #dpd-insured-value-wrapper:focus-within { border-color: #25b9d7; box-shadow: 0 0 0 2px rgba(37,185,215,.2); }
+            #globinary-awb-content #dpd-insured-value-wrapper label { flex: 0 0 auto; padding: .45rem 0; margin: 0 .5rem 0 0; white-space: nowrap; cursor: text; }
+            #globinary-awb-content #dpd-insured-value-wrapper input { flex: 1 1 auto; width: auto; min-width: 0; height: auto; padding: 0; border: 0; background: transparent; box-shadow: none; outline: 0; text-align: right; font-weight: 600; }
+            #globinary-awb-content #dpd-insured-value-wrapper .gi-opt-suffix { flex: 0 0 auto; margin-left: .3rem; color: #6c868e; }
+        </style>
+        <div class="row mt-2">
+            <div class="col-12">
+                <h5 class="mb-2">{l s='Opțiuni' mod='globinaryawbtracking'}</h5>
+                <div class="gi-opt-grid">
+                    <div class="gi-opt">
+                        <input type="checkbox" name="dpd_private_person" id="dpd_private_person" value="1"{if isset($address)}{if !$address->company} checked{/if}{else} checked{/if}>
+                        <label for="dpd_private_person">
+                            <span class="gi-opt-text">{l s='Pers. fizică' mod='globinaryawbtracking'}</span>
+                            <span class="gi-opt-icons"><img src="{$module_dir}data/favicon-dpd.png" alt="DPD" title="DPD" width="14" height="14"><img src="{$module_dir}data/favicon-sameday.png" alt="Sameday" title="Sameday" width="14" height="14"></span>
+                        </label>
+                    </div>
+                    <div class="gi-opt">
+                        <input type="checkbox" name="dpd_saturday_delivery" id="dpd_saturday_delivery" value="1">
+                        <label for="dpd_saturday_delivery">
+                            <span class="gi-opt-text">{l s='Sâmbătă' mod='globinaryawbtracking'}</span>
+                            <span class="gi-opt-icons"><img src="{$module_dir}data/favicon-dpd.png" alt="DPD" title="DPD" width="14" height="14"><img src="{$module_dir}data/favicon-dsc.png" alt="DSC" title="DSC" width="14" height="14"></span>
+                        </label>
+                    </div>
+                    <div class="gi-opt">
+                        <input type="checkbox" name="dpd_insurance" id="dpd_insurance" value="1">
+                        <label for="dpd_insurance">
+                            <span class="gi-opt-text">{l s='Asigurare' mod='globinaryawbtracking'}</span>
+                            <span class="gi-opt-icons"><img src="{$module_dir}data/favicon-dpd.png" alt="DPD" title="DPD" width="14" height="14"><img src="{$module_dir}data/favicon-dsc.png" alt="DSC" title="DSC" width="14" height="14"><img src="{$module_dir}data/favicon-sameday.png" alt="Sameday" title="Sameday" width="14" height="14"></span>
+                        </label>
+                    </div>
+                    <div id="dpd-insured-value-wrapper" class="gi-opt" style="display:none;">
+                        <label for="dpd_insured_value">{l s='Suma asigurată:' mod='globinaryawbtracking'}</label>
+                        <input type="text" name="dpd_insured_value" id="dpd_insured_value"
+                               class="form-control form-control-sm"
+                               value="{if isset($insurance_default_value)}{$insurance_default_value}{else}0{/if}">
+                        <span class="gi-opt-suffix">lei</span>
+                    </div>
+                    <div class="gi-opt">
+                        <input type="checkbox" name="dpd_fragile" id="dpd_fragile" value="1">
+                        <label for="dpd_fragile">
+                            <span class="gi-opt-text">{l s='Fragil' mod='globinaryawbtracking'}</span>
+                            <span class="gi-opt-icons"><img src="{$module_dir}data/favicon-dpd.png" alt="DPD" title="DPD" width="14" height="14"></span>
+                        </label>
+                    </div>
+                    <div class="gi-opt">
+                        <input type="checkbox" name="dpd_open_package" id="dpd_open_package" value="1">
+                        <label for="dpd_open_package">
+                            <span class="gi-opt-text">{l s='Deschidere colet' mod='globinaryawbtracking'}</span>
+                            <span class="gi-opt-icons"><img src="{$module_dir}data/favicon-dpd.png" alt="DPD" title="DPD" width="14" height="14"><img src="{$module_dir}data/favicon-dsc.png" alt="DSC" title="DSC" width="14" height="14"><img src="{$module_dir}data/favicon-sameday.png" alt="Sameday" title="Sameday" width="14" height="14"></span>
+                        </label>
+                    </div>
+                    <div class="gi-opt">
+                        <input type="checkbox" name="awb_swap" id="awb_swap" value="1">
+                        <label for="awb_swap">
+                            <span class="gi-opt-text">{l s='Colet la schimb' mod='globinaryawbtracking'}</span>
+                            <span class="gi-opt-icons"><img src="{$module_dir}data/favicon-dpd.png" alt="DPD" title="DPD" width="14" height="14"><img src="{$module_dir}data/favicon-sameday.png" alt="Sameday" title="Sameday" width="14" height="14"></span>
+                        </label>
+                    </div>
+                    <div class="gi-opt">
+                        <input type="checkbox" name="dsc_urgency" id="dsc_urgency" value="1">
+                        <label for="dsc_urgency">
+                            <span class="gi-opt-text">{l s='Tarif Urgență' mod='globinaryawbtracking'}</span>
+                            <span class="gi-opt-icons"><img src="{$module_dir}data/favicon-dsc.png" alt="DSC" title="DSC" width="14" height="14"></span>
+                        </label>
+                    </div>
+                    <div class="gi-opt">
+                        <input type="checkbox" name="dsc_sms" id="dsc_sms" value="1">
+                        <label for="dsc_sms">
+                            <span class="gi-opt-text">{l s='SMS' mod='globinaryawbtracking'}</span>
+                            <span class="gi-opt-icons"><img src="{$module_dir}data/favicon-dsc.png" alt="DSC" title="DSC" width="14" height="14"></span>
+                        </label>
                     </div>
                 </div>
             </div>
@@ -201,7 +233,7 @@
             <div id="dpd-response-reload" class="mt-1 small text-muted"></div>
             <div class="mt-1 small text-muted">{l s='Sugestie: configurează maparea statusurilor înainte de emitere.' mod='globinaryawbtracking'}</div>
             {if $carrier_name}
-                <div class="alert-info py-2 px-3 mt-2 mb-0">
+                <div class="mt-2 mb-0 small text-muted">
                     {l s='Curier selectat de client:' mod='globinaryawbtracking'} <strong>{$carrier_name|escape:'htmlall':'UTF-8'}</strong>
                 </div>
             {/if}
@@ -235,7 +267,14 @@
                                         <img src="{$module_dir}views/img/dpd_logo.png" alt="DPD" width="70" height="35">
                                     {/if}
                                 </td>
-                                <td>{$awb.awb_number}{if $awb.parcel_number} ({$awb.parcel_number}){/if}</td>
+                                <td>
+                                    {if $awb.options_info}
+                                        <span title="{$awb.options_info|escape:'html':'UTF-8'}" style="cursor:help; border-bottom:1px dotted #6c868e;">{$awb.awb_number}{if $awb.parcel_number} ({$awb.parcel_number}){/if}</span>
+                                        <i class="material-icons" title="{$awb.options_info|escape:'html':'UTF-8'}" style="font-size:15px; vertical-align:middle; color:#6c868e; cursor:help;">info</i>
+                                    {else}
+                                        {$awb.awb_number}{if $awb.parcel_number} ({$awb.parcel_number}){/if}
+                                    {/if}
+                                </td>
                                 <td>{$awb.awb_date_added}</td>
                                 <td>
                                     {if $awb.operation_code == '-14'}
@@ -298,6 +337,19 @@
         };
 
         
+        function getParcelsCount() {
+            var count = parseInt($('input[name="dpd_parcels_count"]').val() || '1', 10);
+            return isNaN(count) ? 1 : count;
+        }
+
+        function dpdParcelsLimitExceeded() {
+            return getParcelsCount() > 10;
+        }
+
+        function updateDpdParcelsLimitNotice() {
+            $('#dpd-parcels-limit-alert').toggle(dpdParcelsLimitExceeded());
+        }
+
         function canEnableAwbButtons() {
             var countySet = !!$('#dpd_county').val();
             var citySet = !!$('#dpd_city').val();
@@ -305,12 +357,14 @@
         }
 
 function setAwbButtonsEnabled(enabled) {
+            updateDpdParcelsLimitNotice();
             $('#btn-calc-price').prop('disabled', !enabled);
             $('.btn-issue-awb').prop('disabled', !enabled);
+            $('.btn-issue-awb[data-issue="dpd"]').prop('disabled', !enabled || dpdParcelsLimitExceeded());
         }
 
 function renderExtraPackages() {
-            var count = parseInt($('input[name="dpd_parcels_count"]').val() || '1', 10);
+            var count = getParcelsCount();
             var $wrapper = $('#extra-packages-wrapper');
             var $container = $('#extra-packages-container');
 
@@ -332,30 +386,30 @@ function renderExtraPackages() {
                     '<div class="card card-body p-3 border">' +
                     '<h6 class="mb-2">Pachet ' + pkgIdx + '</h6>' +
                     '<div class="row g-2">' +
-                    '<div class="col-3">' +
-                    '<label class="form-label mb-1">' + LABELS.weight + '</label>' +
-                    '<input type="number" step="0.01" min="0.1" ' +
-                    'class="form-control form-control-sm extra-weight" ' +
-                    'data-pkg="' + pkgIdx + '">' +
-                    '</div>' +
-                    '<div class="col-3">' +
-                    '<label class="form-label mb-1">' + LABELS.h + '</label>' +
-                    '<input type="number" step="0.1" min="1" ' +
-                    'class="form-control form-control-sm extra-height" ' +
-                    'data-pkg="' + pkgIdx + '">' +
-                    '</div>' +
-                    '<div class="col-3">' +
-                    '<label class="form-label mb-1">' + LABELS.w + '</label>' +
-                    '<input type="number" step="0.1" min="1" ' +
-                    'class="form-control form-control-sm extra-width" ' +
-                    'data-pkg="' + pkgIdx + '">' +
-                    '</div>' +
-                    '<div class="col-3">' +
-                    '<label class="form-label mb-1">' + LABELS.l + '</label>' +
-                    '<input type="number" step="0.1" min="1" ' +
-                    'class="form-control form-control-sm extra-length" ' +
-                    'data-pkg="' + pkgIdx + '">' +
-                    '</div>' +
+	                    '<div class="col-3">' +
+		                    '<label class="form-label mb-1">' + LABELS.weight + '</label>' +
+		                    '<input type="number" step="1" min="1" ' +
+		                    'class="form-control form-control-sm extra-weight" ' +
+		                    'data-pkg="' + pkgIdx + '" value="1">' +
+		                    '</div>' +
+	                    '<div class="col-3">' +
+	                    '<label class="form-label mb-1">' + LABELS.h + '</label>' +
+	                    '<input type="number" step="0.1" min="1" ' +
+	                    'class="form-control form-control-sm extra-height" ' +
+	                    'data-pkg="' + pkgIdx + '" value="15">' +
+	                    '</div>' +
+	                    '<div class="col-3">' +
+	                    '<label class="form-label mb-1">' + LABELS.w + '</label>' +
+	                    '<input type="number" step="0.1" min="1" ' +
+	                    'class="form-control form-control-sm extra-width" ' +
+	                    'data-pkg="' + pkgIdx + '" value="15">' +
+	                    '</div>' +
+	                    '<div class="col-3">' +
+	                    '<label class="form-label mb-1">' + LABELS.l + '</label>' +
+	                    '<input type="number" step="0.1" min="1" ' +
+	                    'class="form-control form-control-sm extra-length" ' +
+	                    'data-pkg="' + pkgIdx + '" value="15">' +
+	                    '</div>' +
                     '<div class="col-12 mt-2">' +
                     '<label class="form-label mb-1">' + LABELS.obs + '</label>' +
                     '<input type="text" ' +
@@ -371,7 +425,7 @@ function renderExtraPackages() {
         }
 
         function bakeExtraPackagesPayload() {
-            var count = parseInt($('input[name="dpd_parcels_count"]').val() || '1', 10);
+            var count = getParcelsCount();
             var arr = [];
             if (count > 1) {
                 $('#extra-packages-container .card').each(function() {
@@ -399,25 +453,87 @@ function renderExtraPackages() {
             setAwbButtonsEnabled(canEnableAwbButtons());
         });
 
-        $('#extra-packages-container').on('input change', 'input', function() {
-            setAwbButtonsEnabled(canEnableAwbButtons());
-        });
+	        $('#extra-packages-container').on('input change', 'input', function() {
+	            setAwbButtonsEnabled(canEnableAwbButtons());
+	        });
 
-        renderExtraPackages();
-        setAwbButtonsEnabled(canEnableAwbButtons());
+	        function parseMoneyValue(value) {
+	            var normalized = String(value || '')
+	                .replace(/\s/g, '')
+	                .replace(',', '.')
+	                .replace(/[^0-9.-]/g, '');
+	            var parsed = parseFloat(normalized);
+	            return isNaN(parsed) ? 0 : parsed;
+	        }
+
+	        function formatMoneyValue(value) {
+	            var parsed = parseMoneyValue(value);
+	            return parsed > 0 ? parsed.toFixed(2) : '0';
+	        }
+
+	        function getInsuranceDefaultValue() {
+	            var ramburs = parseMoneyValue($('input[name="dpd_ramburs"]').val());
+	            if (ramburs > 0) {
+	                return ramburs;
+	            }
+
+	            return parseMoneyValue('{$order_total_value|default:'0'|escape:'javascript'}');
+	        }
+
+	        var insuranceEditedManually = false;
+
+	        function syncInsuranceField(forceDefault) {
+	            var checked = $('#dpd_insurance').is(':checked');
+	            var $wrapper = $('#dpd-insured-value-wrapper');
+	            var $input = $('#dpd_insured_value');
+
+	            if (!checked) {
+	                $wrapper.hide();
+	                $input.prop('required', false);
+	                insuranceEditedManually = false;
+	                return;
+	            }
+
+	            $wrapper.show();
+	            $input.prop('required', true);
+
+	            if (forceDefault || (!insuranceEditedManually && parseMoneyValue($input.val()) <= 0)) {
+	                $input.val(formatMoneyValue(getInsuranceDefaultValue()));
+	            }
+	        }
+
+	        $('#dpd_insurance').on('change', function() {
+	            insuranceEditedManually = false;
+	            syncInsuranceField(true);
+	        });
+
+	        $('#dpd_insured_value').on('input change', function() {
+	            insuranceEditedManually = true;
+	        });
+
+	        $('input[name="dpd_ramburs"]').on('input change', function() {
+	            if ($('#dpd_insurance').is(':checked') && !insuranceEditedManually) {
+	                syncInsuranceField(true);
+	            }
+	        });
+
+	        syncInsuranceField(false);
+
+	        renderExtraPackages();
+	        setAwbButtonsEnabled(canEnableAwbButtons());
 
         function getRightSiteId() {
             let dpdCity = "{$city_name}";
             let dpdCounty = "{$state_name}";
 
             $.ajax({
-                url: '//{$smarty.server.HTTP_HOST}{$smarty.const._MODULE_DIR_}globinaryawbtracking/ajax.php',
+                url: "{$awb_ajax_url|escape:'javascript':'UTF-8'}",
                 type: 'POST',
                 data: {
                     action: 'get_right_site_id',
                     dpd_city: dpdCity,
                     dpd_county: dpdCounty,
-                    token: "{Tools::encrypt(Configuration::get('PS_SHOP_NAME'))}"
+                    token: "{Tools::hash(Configuration::get('PS_SHOP_NAME'))}"
                 },
                 dataType: 'json',
                 success: function (response) {
@@ -487,12 +603,12 @@ function renderExtraPackages() {
             }
 
             $.ajax({
-                url: '//{$smarty.server.HTTP_HOST}{$smarty.const._MODULE_DIR_}globinaryawbtracking/ajax.php',
+                url: "{$awb_ajax_url|escape:'javascript':'UTF-8'}",
                 type: 'POST',
                 data: {
                     action: 'get_all_cities',
                     county: selectedCounty,
-                    token: "{Tools::encrypt(Configuration::get('PS_SHOP_NAME'))}"
+                    token: "{Tools::hash(Configuration::get('PS_SHOP_NAME'))}"
                 },
                 dataType: 'json',
                 success: function (response) {
@@ -523,22 +639,29 @@ function renderExtraPackages() {
             var $btn = $(this);
             var issueType = $btn.data('issue');
 
+            if (issueType === 'dpd' && dpdParcelsLimitExceeded()) {
+                $('#dpd-response-message').html("<div class='alert alert-danger' role='alert'>{l s='DPD permite maximum 10 pachete pe un AWB. Reduce numărul de pachete sau emite mai multe AWB-uri.' mod='globinaryawbtracking'}</div>");
+                setAwbButtonsEnabled(canEnableAwbButtons());
+                return;
+            }
+
             $('.btn-issue-awb').prop('disabled', true);
-            $('#dpd-response-message').html("<div class='alert alert-info' role='alert'>{l s='Se procesează emiterea AWB...' mod='globinaryawbtracking'}</div>");
+	            $('#dpd-response-message').html("<div class='alert alert-info' role='alert'>{l s='Se procesează emiterea AWB...' mod='globinaryawbtracking'}</div>");
 
-            bakeExtraPackagesPayload();
+	            bakeExtraPackagesPayload();
+	            syncInsuranceField(false);
 
-            $.ajax({
-                url: '//{$smarty.server.HTTP_HOST}{$smarty.const._MODULE_DIR_}globinaryawbtracking/ajax.php',
+	            $.ajax({
+                url: "{$awb_ajax_url|escape:'javascript':'UTF-8'}",
                 type: 'POST',
                 data: $('#dpd-courier-form').serialize() +
                     '&action=issue_awb&issueButtonIs=' + issueType +
-                    '&token=' + '{Tools::encrypt(Configuration::get('PS_SHOP_NAME'))}',
+                    '&token=' + '{Tools::hash(Configuration::get('PS_SHOP_NAME'))}',
                 dataType: 'json',
                 success: function(response) {
                     if (!response.success) {
                         $('#dpd-response-message').html("<div class='alert alert-danger' role='alert'>" + response.message + "</div>");
-                        $('.btn-issue-awb').prop('disabled', false);
+                        setAwbButtonsEnabled(canEnableAwbButtons());
                     } else {
                         $('#dpd-response-message').html("<div class='alert alert-success' role='alert'>" + response.message + "</div>");
                         $('#dpd-response-reload').html("<div class='alert alert-info' role='alert'>{l s='Pagina se reîncarcă...' mod='globinaryawbtracking'}</div>");
@@ -556,25 +679,26 @@ function renderExtraPackages() {
                         {/if}
                     }
                 },
-                error: function(xhr, status, error) {
-                    console.log(xhr.responseText);
-                    $('#dpd-response-message').html("<div class='alert alert-danger' role='alert'>{l s='A apărut o eroare. Vă rog încercați din nou.' mod='globinaryawbtracking'}</div>");
-                    $('.btn-issue-awb').prop('disabled', false);
-                }
+	                error: function(xhr, status, error) {
+	                    console.log(xhr.responseText);
+	                    $('#dpd-response-message').html("<div class='alert alert-danger' role='alert'>{l s='A apărut o eroare. Vă rog încercați din nou.' mod='globinaryawbtracking'}</div>");
+	                    setAwbButtonsEnabled(canEnableAwbButtons());
+	                }
             });
         });
 
         $('#btn-calc-price').click(function(e) {
             e.preventDefault();
             $('#btn-calc-price').prop('disabled', true);
-            $('#dpd-response-message').html("<div class='alert alert-info'>{l s='Se calculează prețul...' mod='globinaryawbtracking'}</div>");
+	            $('#dpd-response-message').html("<div class='alert alert-info'>{l s='Se calculează prețul...' mod='globinaryawbtracking'}</div>");
 
-            bakeExtraPackagesPayload();
+	            bakeExtraPackagesPayload();
+	            syncInsuranceField(false);
 
-            $.ajax({
-                url: '//{$smarty.server.HTTP_HOST}{$smarty.const._MODULE_DIR_}globinaryawbtracking/ajax.php',
+	            $.ajax({
+                url: "{$awb_ajax_url|escape:'javascript':'UTF-8'}",
                 type: 'POST',
-                data: $('#dpd-courier-form').serialize() + '&action=calculate_price&token=' + '{Tools::encrypt(Configuration::get('PS_SHOP_NAME'))}',
+                data: $('#dpd-courier-form').serialize() + '&action=calculate_price&token=' + '{Tools::hash(Configuration::get('PS_SHOP_NAME'))}',
                 dataType: 'json',
                 timeout: 30000,
                 success: function(response) {
@@ -678,13 +802,13 @@ function renderExtraPackages() {
             $('#dpd-response-message').html("<div class='alert alert-info'>{l s='Se șterge AWB...' mod='globinaryawbtracking'}</div>");
 
             $.ajax({
-                url: '//{$smarty.server.HTTP_HOST}{$smarty.const._MODULE_DIR_}globinaryawbtracking/ajax.php',
+                url: "{$awb_ajax_url|escape:'javascript':'UTF-8'}",
                 type: 'POST',
                 data: {
                     action: 'delete_awb',
                     id_order: '{$order_id}',
                     awb_number: awbNumber,
-                    token: "{Tools::encrypt(Configuration::get('PS_SHOP_NAME'))}"
+                    token: "{Tools::hash(Configuration::get('PS_SHOP_NAME'))}"
                 },
                 dataType: 'json',
                 success: function (response) {
@@ -714,12 +838,12 @@ function renderExtraPackages() {
             $('#dpd-response-message').html("<div class='alert alert-info'>{l s='Se actualizează statusul...' mod='globinaryawbtracking'}</div>");
 
             $.ajax({
-                url: '//{$smarty.server.HTTP_HOST}{$smarty.const._MODULE_DIR_}globinaryawbtracking/ajax.php',
+                url: "{$awb_ajax_url|escape:'javascript':'UTF-8'}",
                 type: 'POST',
                 data: {
                     action: 'update_awb_status',
                     awb_number: awbNumber,
-                    token: "{Tools::encrypt(Configuration::get('PS_SHOP_NAME'))}"
+                    token: "{Tools::hash(Configuration::get('PS_SHOP_NAME'))}"
                 },
                 dataType: 'json',
                 success: function (response) {
@@ -752,13 +876,13 @@ function renderExtraPackages() {
             $('#dpd-response-message').html("<div class='alert alert-info'>Se tipărește AWB...</div>");
 
             $.ajax({
-                url: '//{$smarty.server.HTTP_HOST}{$smarty.const._MODULE_DIR_}globinaryawbtracking/ajax.php',
+                url: "{$awb_ajax_url|escape:'javascript':'UTF-8'}",
                 type: 'POST',
                 data: {
                     action: 'print_awb',
                     awb_number: awbNumber,
                     format: printFormat,
-                    token: "{Tools::encrypt(Configuration::get('PS_SHOP_NAME'))}"
+                    token: "{Tools::hash(Configuration::get('PS_SHOP_NAME'))}"
                 },
                 xhrFields: {
                     responseType: 'blob'

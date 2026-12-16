@@ -5,7 +5,7 @@ if (!defined('_PS_VERSION_')) {
 }
 
 $token = Tools::getValue('token');
-if (empty($token) || $token !== Tools::encrypt(Configuration::get('PS_SHOP_NAME'))) {
+if (empty($token) || $token !== Tools::hash(Configuration::get('PS_SHOP_NAME'))) {
     die(json_encode(['success' => false, 'message' => 'Invalid token']));
 }
 

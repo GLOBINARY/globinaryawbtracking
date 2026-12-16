@@ -1,6 +1,7 @@
 # Globinary AWB Tracking - Progress
 
 ## Done
+- DSC issue flow verified on live: AWB is created and visible in DSC platform/tracking.
 - DSC delete AWB aligned with docs: uses `DELETE /awb/:awb` with `Content-Type: application/x-www-form-urlencoded`.
 - DSC delete now tries normalized AWB candidates (raw / without alpha prefix / digits-only) and only confirms success when API returns delete confirmation.
 - Repository initialized and structured with conventional commit history for OSS publishing.
@@ -48,6 +49,7 @@
 - DSC issue flow now validates strict API confirmation before local save:
   - requires HTTP `201` + numeric `awb` from `POST /awb/send`
   - confirms creation via `GET /awb/status/{awb}` with retry before DB insert.
+- DSC status/confirmation parser no longer treats generic `message` as valid AWB status; only explicit `status` confirms creation/update.
 - DSC status-to-PrestaShop-order-state mapping UI/config is not yet finalized (current status update works, but mapping parity with DPD/Sameday is pending).
 
 ## Next (Planned)
@@ -58,8 +60,11 @@
 4. End-to-end validation pass for all couriers: issue / cost / print / delete / status / status-mapping.
 
 ## Notes
-- Current version: 1.6.12
+- Current version: 1.6.19
 - ZIP build: `/Users/globinary/apps/globinaryawbtracking/dist/globinaryawbtracking.zip`
 - Local git workflow:
   - `upstream` -> org repo (`GLOBINARY/globinaryawbtracking`)
   - `origin` -> personal fork (`Gl0deanR/globinaryawbtracking`)
+
+- One-time browser-run AWB migration helper added: `/Users/globinary/apps/globinaryawbtracking/migrate_old_awbs.php` (preview-first, duplicate-safe, same-DB old->new table copy).
+- One-time browser-run order status repair helper added: `/Users/globinary/apps/globinaryawbtracking/fix_order_statuses_no_email.php` (preview-first, mapping-based updates, no customer emails).

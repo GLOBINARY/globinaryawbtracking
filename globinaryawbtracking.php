@@ -22,7 +22,7 @@ class Globinaryawbtracking extends Module
     {
         $this->name = 'globinaryawbtracking';
         $this->tab = 'shipping_logistics';
-        $this->version = '1.6.12';
+        $this->version = '1.6.19';
         $this->author = 'Globinary';
         $this->need_instance = 0;
         $this->bootstrap = true;
@@ -60,11 +60,15 @@ class Globinaryawbtracking extends Module
         Configuration::updateValue('GLOBINARYAWB_DPD_TEST_PASS', '');
         Configuration::updateValue('GLOBINARYAWB_DPD_PICKUP_START', '15:00');
         Configuration::updateValue('GLOBINARYAWB_DPD_PICKUP_END', '15:30');
+        Configuration::updateValue('GLOBINARYAWB_SHIPMENT_CONTENTS', '');
         Configuration::updateValue('GLOBINARYAWB_DPD_LAST_SYNC', '');
         Configuration::updateValue('GLOBINARYAWB_DPD_IMPORT_OK', false);
         Configuration::updateValue('GLOBINARYAWB_DPD_IMPORT_LAST_ERROR', '');
         Configuration::updateValue('GLOBINARYAWB_EMAIL_NOTIF', false);
         Configuration::updateValue('GLOBINARYAWB_ISSUE_ORDER_STATE', 0);
+        Configuration::updateValue('GLOBINARYAWB_CRON_SKIP_ORDER_STATES', '');
+        Configuration::updateValue('GLOBINARYAWB_CRON_LOOKBACK_DAYS', 30);
+        Configuration::updateValue('GLOBINARYAWB_STATUS_HISTORY_TOKEN', Tools::passwdGen(32));
         Configuration::updateValue('GLOBINARYAWB_SMARTBILL_AUTO', false);
         Configuration::updateValue('GLOBINARYAWB_DSC_LIVE_USER', '');
         Configuration::updateValue('GLOBINARYAWB_DSC_LIVE_PASS', '');
@@ -92,6 +96,9 @@ class Globinaryawbtracking extends Module
         foreach ($this->getSamedayStatusCodes() as $code => $label) {
             Configuration::updateValue($this->getSamedayStatusConfigKey($code), '');
         }
+        foreach ($this->getDscStatusCodes() as $code => $label) {
+            Configuration::updateValue($this->getDscStatusConfigKey($code), '');
+        }
 
         include(dirname(__FILE__) . '/sql/install.php');
         if (Db::getInstance()->getNumberError()) {
@@ -101,8 +108,7 @@ class Globinaryawbtracking extends Module
 
         if (!$this->importDpdSitesFromCsv()) {
             Configuration::updateValue('GLOBINARYAWB_DPD_IMPORT_OK', false);
-            Configuration::updateValue('GLOBINARYAWB_DPD_IMPORT_LAST_ERROR', '');
-            $this->_errors[] = $this->l('Importul localităților DPD a eșuat. Poți sincroniza manual din setări.');
+            Logger::addLog('[Globinary AWB] DPD localities import skipped during install. Manual sync remains available from module settings.', 2);
         } else {
             Configuration::updateValue('GLOBINARYAWB_DPD_IMPORT_OK', true);
             Configuration::updateValue('GLOBINARYAWB_DPD_LAST_SYNC', date('Y-m-d H:i:s'));
@@ -110,15 +116,13 @@ class Globinaryawbtracking extends Module
 
         if (!$this->importSamedaySitesFromDb()) {
             Configuration::updateValue('GLOBINARYAWB_SAMEDAY_IMPORT_OK', false);
-            Configuration::updateValue('GLOBINARYAWB_SAMEDAY_IMPORT_LAST_ERROR', '');
-            $this->_errors[] = $this->l('Importul localităților Sameday a eșuat. Poți sincroniza manual din setări.');
+            Logger::addLog('[Globinary AWB] Sameday localities import skipped during install. Manual sync remains available from module settings.', 2);
         } else {
             Configuration::updateValue('GLOBINARYAWB_SAMEDAY_IMPORT_OK', true);
             Configuration::updateValue('GLOBINARYAWB_SAMEDAY_LAST_SYNC', date('Y-m-d H:i:s'));
         }
 
         $result = parent::install()
-            && $this->registerHook('displayOrderDetail')
             && $this->registerHook('displayAdminOrderTabLink')
             && $this->registerHook('displayAdminOrderTabContent')
             && $this->registerHook('displayAdminOrderSide');
@@ -139,11 +143,15 @@ class Globinaryawbtracking extends Module
         Configuration::deleteByName('GLOBINARYAWB_DPD_TEST_PASS');
         Configuration::deleteByName('GLOBINARYAWB_DPD_PICKUP_START');
         Configuration::deleteByName('GLOBINARYAWB_DPD_PICKUP_END');
+        Configuration::deleteByName('GLOBINARYAWB_SHIPMENT_CONTENTS');
         Configuration::deleteByName('GLOBINARYAWB_DPD_LAST_SYNC');
         Configuration::deleteByName('GLOBINARYAWB_DPD_IMPORT_OK');
         Configuration::deleteByName('GLOBINARYAWB_DPD_IMPORT_LAST_ERROR');
         Configuration::deleteByName('GLOBINARYAWB_EMAIL_NOTIF');
         Configuration::deleteByName('GLOBINARYAWB_ISSUE_ORDER_STATE');
+        Configuration::deleteByName('GLOBINARYAWB_CRON_SKIP_ORDER_STATES');
+        Configuration::deleteByName('GLOBINARYAWB_CRON_LOOKBACK_DAYS');
+        Configuration::deleteByName('GLOBINARYAWB_STATUS_HISTORY_TOKEN');
         Configuration::deleteByName('GLOBINARYAWB_SMARTBILL_AUTO');
         Configuration::deleteByName('GLOBINARYAWB_DSC_LIVE_USER');
         Configuration::deleteByName('GLOBINARYAWB_DSC_LIVE_PASS');
@@ -170,6 +178,9 @@ class Globinaryawbtracking extends Module
         }
         foreach ($this->getSamedayStatusCodes() as $code => $label) {
             Configuration::deleteByName($this->getSamedayStatusConfigKey($code));
+        }
+        foreach ($this->getDscStatusCodes() as $code => $label) {
+            Configuration::deleteByName($this->getDscStatusConfigKey($code));
         }
 
         include(dirname(__FILE__) . '/sql/uninstall.php');
@@ -207,7 +218,23 @@ class Globinaryawbtracking extends Module
                 'GLOBINARYAWB_DSC_TEST_PASS',
             );
             foreach (array_keys($form_values) as $key) {
+                if (substr($key, -2) === '[]') {
+                    continue;
+                }
                 $value = Tools::getValue($key);
+                if ($key === 'GLOBINARYAWB_CRON_SKIP_ORDER_STATES') {
+                    $value = $this->normalizeOrderStateIds($value);
+                    Configuration::updateValue($key, implode(',', $value));
+                    continue;
+                }
+                if ($key === 'GLOBINARYAWB_CRON_LOOKBACK_DAYS') {
+                    Configuration::updateValue($key, $this->getCronLookbackDays($value));
+                    continue;
+                }
+                if ($key === 'GLOBINARYAWB_SHIPMENT_CONTENTS') {
+                    Configuration::updateValue($key, $this->normalizeShipmentContents($value));
+                    continue;
+                }
                 if (in_array($key, $passwordKeys, true)) {
                     if ($value === '' || $value === null) {
                         continue;
@@ -216,6 +243,10 @@ class Globinaryawbtracking extends Module
                 Configuration::updateValue($key, $value);
             }
             $output .= $this->displayConfirmation($this->l('Setările au fost salvate.'));
+        }
+
+        if (empty($this->getCronSkippedOrderStateIds())) {
+            $output .= $this->displayWarning($this->l('Actualizarea automată AWB nu va rula până când alegi cel puțin un status de comandă exclus de la verificare, de exemplu Livrată sau Anulată.'));
         }
 
         $this->context->smarty->assign('module_dir', $this->_path);
@@ -409,6 +440,15 @@ class Globinaryawbtracking extends Module
                 'required' => false
             ),
             array(
+                'type' => 'text',
+                'name' => 'GLOBINARYAWB_SHIPMENT_CONTENTS',
+                'label' => $this->l('Descriere conținut colet'),
+                'tab' => 'general',
+                'placeholder' => 'PRODUSE NUME SITE',
+                'desc' => $this->l('Text opțional trimis curierului ca descriere generală a conținutului coletului. Lasă gol dacă nu vrei să trimiți o descriere.'),
+                'required' => false
+            ),
+            array(
                 'type' => 'switch',
                 'label' => $this->l('Notificări email către client'),
                 'name' => 'GLOBINARYAWB_EMAIL_NOTIF',
@@ -460,6 +500,28 @@ class Globinaryawbtracking extends Module
                 ),
                 'desc' => $this->l('Dacă este setat, statusul comenzii se schimbă imediat după emiterea AWB.'),
             ),
+            array(
+                'type' => 'select',
+                'label' => $this->l('Nu verifica AWB pentru comenzile cu aceste statusuri'),
+                'name' => 'GLOBINARYAWB_CRON_SKIP_ORDER_STATES[]',
+                'id' => 'GLOBINARYAWB_CRON_SKIP_ORDER_STATES',
+                'tab' => 'general',
+                'multiple' => true,
+                'options' => array(
+                    'query' => $this->getOrderStateOptions(),
+                    'id' => 'id_order_state',
+                    'name' => 'name',
+                ),
+                'desc' => $this->l('Alege statusurile finale pentru care cronul nu mai interoghează curierul. Recomandat: Livrată, Anulată, Rambursată. Cronul nu rulează dacă lista este goală.'),
+            ),
+            array(
+                'type' => 'text',
+                'label' => $this->l('Verifică AWB doar pentru comenzile din ultimele X zile'),
+                'name' => 'GLOBINARYAWB_CRON_LOOKBACK_DAYS',
+                'tab' => 'general',
+                'desc' => $this->l('Implicit 30 zile. Comenzile mai vechi sunt ignorate automat. Valoare permisă: 1-365.'),
+                'required' => false,
+            ),
         );
 
         $orderStates = $this->getOrderStateOptions();
@@ -490,6 +552,21 @@ class Globinaryawbtracking extends Module
                 ),
                 'desc' => $this->l('Alege statusul PrestaShop pentru acest status Sameday (opțional).'),
                 'tab' => 'sameday'
+            );
+        }
+
+        foreach ($this->getDscStatusCodes() as $code => $label) {
+            $inputs[] = array(
+                'type' => 'select',
+                'label' => 'DSC ' . $code . ' - ' . $label,
+                'name' => $this->getDscStatusConfigKey($code),
+                'options' => array(
+                    'query' => $orderStates,
+                    'id' => 'id_order_state',
+                    'name' => 'name',
+                ),
+                'desc' => $this->l('Alege statusul PrestaShop pentru acest status DSC (opțional).'),
+                'tab' => 'dsc'
             );
         }
 
@@ -535,8 +612,12 @@ class Globinaryawbtracking extends Module
             'GLOBINARYAWB_DSC_TEST_PASS' => Configuration::get('GLOBINARYAWB_DSC_TEST_PASS', ''),
             'GLOBINARYAWB_DPD_PICKUP_START' => Configuration::get('GLOBINARYAWB_DPD_PICKUP_START', '15:00'),
             'GLOBINARYAWB_DPD_PICKUP_END' => Configuration::get('GLOBINARYAWB_DPD_PICKUP_END', '15:30'),
+            'GLOBINARYAWB_SHIPMENT_CONTENTS' => $this->getShipmentContentsText(),
             'GLOBINARYAWB_EMAIL_NOTIF' => Configuration::get('GLOBINARYAWB_EMAIL_NOTIF', false),
             'GLOBINARYAWB_ISSUE_ORDER_STATE' => Configuration::get('GLOBINARYAWB_ISSUE_ORDER_STATE', 0),
+            'GLOBINARYAWB_CRON_SKIP_ORDER_STATES' => $this->getCronSkippedOrderStateIds(),
+            'GLOBINARYAWB_CRON_SKIP_ORDER_STATES[]' => $this->getCronSkippedOrderStateIds(),
+            'GLOBINARYAWB_CRON_LOOKBACK_DAYS' => $this->getCronLookbackDays(),
             'GLOBINARYAWB_SMARTBILL_AUTO' => Configuration::get('GLOBINARYAWB_SMARTBILL_AUTO', false),
         );
 
@@ -546,33 +627,16 @@ class Globinaryawbtracking extends Module
         foreach ($this->getSamedayStatusCodes() as $code => $label) {
             $values[$this->getSamedayStatusConfigKey($code)] = Configuration::get($this->getSamedayStatusConfigKey($code), '');
         }
+        foreach ($this->getDscStatusCodes() as $code => $label) {
+            $values[$this->getDscStatusConfigKey($code)] = Configuration::get($this->getDscStatusConfigKey($code), '');
+        }
 
         return $values;
     }
 
     public function hookDisplayOrderDetail($params)
     {
-        $order = $params['order'];
-        $trackingEntries = array();
-
-        if ($order && isset($order->id)) {
-            $awbRows = $this->getAwbRowsByOrderId((int)$order->id);
-            foreach ($awbRows as $row) {
-                if (!empty($row['awb_number'])) {
-                    $trackingEntries[] = array(
-                        'awb_number' => $row['awb_number'],
-                        'awb_status' => $row['current_status'],
-                        'tracking_url' => $this->buildTrackingUrl((string)($row['backup_field_six'] ?? 'DPD'), (string)$row['awb_number']),
-                    );
-                }
-            }
-        }
-
-        $this->context->smarty->assign(array(
-            'tracking_entries' => $trackingEntries,
-        ));
-
-        return $this->display(__FILE__, 'views/templates/hook/order_detail.tpl');
+        return '';
     }
 
     public function hookDisplayAdminOrderTabLink($params)
@@ -589,14 +653,7 @@ class Globinaryawbtracking extends Module
 
     public function hookDisplayAdminOrderSide($params)
     {
-        $orderId = (int)($params['id_order'] ?? Tools::getValue('id_order'));
-        $awbCount = (int)Db::getInstance()->getValue('SELECT COUNT(*) FROM `' . _DB_PREFIX_ . 'globinary_awb_tracking` WHERE `order_id` = ' . (int)$orderId);
-        $this->context->smarty->assign(array(
-            'order_id' => $orderId,
-            'awb_count' => $awbCount,
-        ));
-
-        return $this->display(__FILE__, 'views/templates/hook/admin_order_side.tpl');
+        return '';
     }
 
 public function hookDisplayAdminOrderTabContent($params)
@@ -628,6 +685,7 @@ public function hookDisplayAdminOrderTabContent($params)
                     'tracking_url' => $this->buildTrackingUrl((string)($awb['backup_field_six'] ?? 'DPD'), (string)$awbNumber),
                     'parcel_number' => $parcelNumber,
                     'courier_code' => $awb['backup_field_six'] ?? 'DPD',
+                    'options_info' => $this->formatAwbOptionsInfo($awb['backup_field_seven'] ?? ''),
                 );
             }
         }
@@ -638,6 +696,8 @@ public function hookDisplayAdminOrderTabContent($params)
         $customer = null;
         $country = null;
         $rambursValue = 0.0;
+        $orderTotalValue = 0.0;
+        $insuranceDefaultValue = 0.0;
         $carrierName = '';
         $carrierNames = array();
 
@@ -648,11 +708,14 @@ public function hookDisplayAdminOrderTabContent($params)
             if (Validate::isLoadedObject($deliveryAddress) && $deliveryAddress->id_country) {
                 $country = new Country((int)$deliveryAddress->id_country);
             }
+            $orderTotalValue = (float)$order->total_paid;
 
             if ($order->module === 'ps_cashondelivery') {
                 $rambursValue = (float)$order->total_paid;
                 $rambursValue = number_format($rambursValue, 2, '.', '');
             }
+            $insuranceDefaultValue = (float)$rambursValue > 0 ? (float)$rambursValue : $orderTotalValue;
+            $insuranceDefaultValue = number_format($insuranceDefaultValue, 2, '.', '');
 
             if (is_array($orderProducts)) {
                 foreach ($orderProducts as $product) {
@@ -740,9 +803,13 @@ public function hookDisplayAdminOrderTabContent($params)
             'max_depth' => $maxDepth,
             'country' => $country ?: null,
             'ramburs_value' => $rambursValue ?? null,
+            'order_total_value' => number_format((float)$orderTotalValue, 2, '.', ''),
+            'insurance_default_value' => $insuranceDefaultValue,
             'carrier_name' => $carrierName,
             'carrier_names' => $carrierNames,
+            'awb_recipient_name' => $this->buildAwbRecipientName($deliveryAddress),
             'smartbill_auto' => (bool)Configuration::get('GLOBINARYAWB_SMARTBILL_AUTO', false),
+            'awb_ajax_url' => $this->context->link->getModuleLink($this->name, 'ajax', array(), true),
         ));
 
         return $this->display(__FILE__, 'views/templates/hook/admin_order_content.tpl');
@@ -763,15 +830,9 @@ public function hookDisplayAdminOrderTabContent($params)
             return json_encode(['success' => false, 'message' => $this->l('Curierul selectat nu este disponibil încă.')]);
         }
 
-        $dpdClientName = (string)Tools::getValue('dpd_client_name');
-        $dpdContactName = '';
-        if (strpos($dpdClientName, '(') !== false && strpos($dpdClientName, ')') !== false) {
-            preg_match('/\((.*?)\)/', $dpdClientName, $m);
-            if (!empty($m[1])) {
-                $dpdContactName = trim($m[1]);
-                $dpdClientName = trim(str_replace('(' . $dpdContactName . ')', '', $dpdClientName));
-            }
-        }
+        $recipientName = $this->sanitizeAwbRecipientName((string)Tools::getValue('dpd_client_name'), $orderId);
+        $dpdClientName = $recipientName['client_name'];
+        $dpdContactName = $recipientName['contact_name'];
         if ($dpdClientName === '') {
             return json_encode(['success' => false, 'message' => $this->l('Nume client invalid.')]);
         }
@@ -792,6 +853,7 @@ public function hookDisplayAdminOrderTabContent($params)
             'dpd_insurance' => (bool)Tools::getValue('dpd_insurance', false),
             'dpd_fragile' => (bool)Tools::getValue('dpd_fragile', false),
             'dpd_open_package' => (bool)Tools::getValue('dpd_open_package', false),
+            'awb_swap' => (bool)Tools::getValue('awb_swap', false),
             'dsc_urgency' => (bool)Tools::getValue('dsc_urgency', false),
             'dsc_sms' => (bool)Tools::getValue('dsc_sms', false),
             'dpd_courier_payer' => Tools::getValue('dpd_courier_payer', 'SENDER'),
@@ -802,7 +864,8 @@ public function hookDisplayAdminOrderTabContent($params)
             'dpd_city' => Tools::getValue('dpd_city'),
             'dpd_county' => Tools::getValue('dpd_county'),
             'dpd_street_address' => Tools::getValue('dpd_street_address'),
-            'dpd_ramburs_value' => (float)Tools::getValue('dpd_ramburs', 0),
+            'dpd_ramburs_value' => $this->normalizeMoneyAmount(Tools::getValue('dpd_ramburs', 0)),
+            'dpd_insured_value' => $this->normalizeMoneyAmount(Tools::getValue('dpd_insured_value', 0)),
             'dpd_shipment_note' => Tools::getValue('dpd_shipment_note'),
             'extra_packages' => $extraPackages,
         );
@@ -810,6 +873,13 @@ public function hookDisplayAdminOrderTabContent($params)
         $validation = $this->validateDpdRequest($data);
         if (!$validation['success']) {
             return json_encode(['success' => false, 'message' => $validation['message']]);
+        }
+
+        if ($issueButtonIs === 'dpd' && (int)$validation['data']['dpd_parcels_count'] > 10) {
+            return json_encode([
+                'success' => false,
+                'message' => $this->l('DPD permite maximum 10 pachete pe un AWB. Reduce numărul de pachete sau emite mai multe AWB-uri.'),
+            ]);
         }
 
         if ($issueButtonIs === 'sameday') {
@@ -823,7 +893,20 @@ public function hookDisplayAdminOrderTabContent($params)
                 return json_encode(['success' => false, 'message' => $payloadRes['message']]);
             }
 
-            $response = $this->requestSamedayApi('POST', '/api/awb', $payloadRes['payload']);
+            $samedayPayload = $payloadRes['payload'];
+            $response = $this->requestSamedayApi('POST', '/api/awb', $samedayPayload);
+            // A deleted AWB drops its row here but Sameday keeps its reference reserved,
+            // so on a uniqueness rejection move on to the next free -N suffix.
+            if (!empty($samedayPayload['clientInternalReference'])) {
+                $baseReference = preg_replace('/-\d+$/', '', $samedayPayload['clientInternalReference']);
+                $suffix = preg_match('/-(\d+)$/', $samedayPayload['clientInternalReference'], $m) ? (int)$m[1] : 1;
+                for ($attempt = 0; $attempt < 10 && !$response['success']
+                    && stripos((string)$response['message'], 'client_internal_reference') !== false; $attempt++) {
+                    $suffix++;
+                    $samedayPayload['clientInternalReference'] = $baseReference . '-' . $suffix;
+                    $response = $this->requestSamedayApi('POST', '/api/awb', $samedayPayload);
+                }
+            }
             if (!$response['success']) {
                 return json_encode(['success' => false, 'message' => $response['message']]);
             }
@@ -864,7 +947,14 @@ public function hookDisplayAdminOrderTabContent($params)
                 $validation['data']['dpd_county'],
                 $validation['data']['dpd_city'],
                 'SAMEDAY',
-                $dateNow
+                $dateNow,
+                $this->buildAwbOptionsJson(
+                    'SAMEDAY',
+                    $validation['data'],
+                    (float)$samedayPayload['packageWeight'],
+                    (int)$samedayPayload['packageNumber'],
+                    (string)($responseJson['returnAwbs'][0]['awbNumber'] ?? '')
+                )
             );
 
             $orderCarrierId = $db->getValue('
@@ -890,6 +980,9 @@ public function hookDisplayAdminOrderTabContent($params)
         }
 
         if ($issueButtonIs === 'dsc') {
+            if (!empty($validation['data']['awb_swap'])) {
+                return json_encode(['success' => false, 'message' => $this->l('Colet la schimb nu este disponibil pentru DSC.')]);
+            }
             $dscCredentials = $this->getDscCredentials();
             if (!$dscCredentials['success']) {
                 return json_encode(['success' => false, 'message' => $dscCredentials['message']]);
@@ -932,11 +1025,11 @@ public function hookDisplayAdminOrderTabContent($params)
                 'platitorEsteDestinatarul' => $destPays,
                 'valoareRamburs' => (float)$validation['data']['dpd_ramburs_value'],
                 'tipPlata' => 'cash',
-                'valoareAsigurare' => $validation['data']['dpd_insurance'] ? (float)$validation['data']['dpd_ramburs_value'] : 0,
+                'valoareAsigurare' => $validation['data']['dpd_insurance'] ? (float)$validation['data']['dpd_insured_value'] : 0,
                 'tarifUrgenta' => $validation['data']['dsc_urgency'] ? 1 : 0,
                 'tarifSambata' => $validation['data']['dpd_saturday_delivery'] ? 1 : 0,
                 'livrareSediu' => 0,
-                'observatii' => (string)$validation['data']['dpd_shipment_note'],
+                'observatii' => $this->buildAwbObservations($orderId, $validation['data']['dpd_shipment_note']),
                 'deschidereColet' => $validation['data']['dpd_open_package'] ? 1 : 0,
                 'sms' => $validation['data']['dsc_sms'] ? 1 : 0,
             );
@@ -976,7 +1069,8 @@ public function hookDisplayAdminOrderTabContent($params)
                 $dscCounty,
                 $dscCity,
                 'DSC',
-                $dateNow
+                $dateNow,
+                $this->buildAwbOptionsJson('DSC', $validation['data'], $totalWeight, (int)$validation['data']['dpd_parcels_count'])
             );
 
             $orderCarrierId = $db->getValue('
@@ -1000,6 +1094,10 @@ public function hookDisplayAdminOrderTabContent($params)
                 'message' => $this->l('AWB DSC emis cu succes.'),
                 'awb_numbers' => array($mainAwb),
             ));
+        }
+
+        if (!empty($validation['data']['awb_swap']) && !in_array((int)$validation['data']['dpd_service_id'], array(2505, 2005), true)) {
+            return json_encode(['success' => false, 'message' => $this->l('Colet la schimb la DPD este disponibil doar pentru STANDARD și CARGO.')]);
         }
 
         $credentials = $this->getDpdCredentials();
@@ -1083,7 +1181,8 @@ public function hookDisplayAdminOrderTabContent($params)
             $validation['data']['dpd_county'],
             $validation['data']['dpd_city'],
             'DPD',
-            $dateNow
+            $dateNow,
+            $this->buildAwbOptionsJson('DPD', $validation['data'], $payload['content']['totalWeight'], $payload['content']['parcelsCount'])
         );
 
         $orderCarrierId = $db->getValue('
@@ -1331,21 +1430,16 @@ public function calculatePrice()
 
         $dpdCredentials = $this->getDpdCredentials();
 
-        $dpdClientName = (string)Tools::getValue('dpd_client_name');
-        $dpdContactName = '';
-        if (strpos($dpdClientName, '(') !== false && strpos($dpdClientName, ')') !== false) {
-            preg_match('/\((.*?)\)/', $dpdClientName, $m);
-            if (!empty($m[1])) {
-                $dpdContactName = trim($m[1]);
-                $dpdClientName = trim(str_replace('(' . $dpdContactName . ')', '', $dpdClientName));
-            }
-        }
+        $orderId = (int)Tools::getValue('id_order');
+        $recipientName = $this->sanitizeAwbRecipientName((string)Tools::getValue('dpd_client_name'), $orderId);
+        $dpdClientName = $recipientName['client_name'];
+        $dpdContactName = $recipientName['contact_name'];
 
         $parcelsCount = (int)Tools::getValue('dpd_parcels_count', 1);
         $extraPackages = $this->normalizeExtraPackages(Tools::getValue('extra_packages'), $parcelsCount);
 
         $data = array(
-            'orderId' => (int)Tools::getValue('id_order'),
+            'orderId' => $orderId,
             'dpd_service_id' => (int)Tools::getValue('dpd_service_id'),
             'dpd_parcels_count' => $parcelsCount,
             'dpd_total_weight' => (float)Tools::getValue('dpd_total_weight', 1),
@@ -1357,6 +1451,7 @@ public function calculatePrice()
             'dpd_insurance' => (bool)Tools::getValue('dpd_insurance', false),
             'dpd_fragile' => (bool)Tools::getValue('dpd_fragile', false),
             'dpd_open_package' => (bool)Tools::getValue('dpd_open_package', false),
+            'awb_swap' => (bool)Tools::getValue('awb_swap', false),
             'dsc_urgency' => (bool)Tools::getValue('dsc_urgency', false),
             'dsc_sms' => (bool)Tools::getValue('dsc_sms', false),
             'dpd_courier_payer' => Tools::getValue('dpd_courier_payer', 'SENDER'),
@@ -1367,7 +1462,8 @@ public function calculatePrice()
             'dpd_city' => Tools::getValue('dpd_city'),
             'dpd_county' => Tools::getValue('dpd_county'),
             'dpd_street_address' => Tools::getValue('dpd_street_address'),
-            'dpd_ramburs_value' => (float)Tools::getValue('dpd_ramburs', 0),
+            'dpd_ramburs_value' => $this->normalizeMoneyAmount(Tools::getValue('dpd_ramburs', 0)),
+            'dpd_insured_value' => $this->normalizeMoneyAmount(Tools::getValue('dpd_insured_value', 0)),
             'dpd_shipment_note' => Tools::getValue('dpd_shipment_note'),
             'extra_packages' => $extraPackages,
         );
@@ -1378,7 +1474,13 @@ public function calculatePrice()
         }
 
         $dpdResponse = array('has_data' => false, 'cost' => 0, 'message' => $this->l('Credențialele DPD nu sunt configurate.'));
-        if ($dpdCredentials['success']) {
+        if ((int)$validation['data']['dpd_parcels_count'] > 10) {
+            $dpdResponse = array(
+                'has_data' => false,
+                'cost' => 0,
+                'message' => $this->l('DPD permite maximum 10 pachete pe un AWB.'),
+            );
+        } elseif ($dpdCredentials['success']) {
             $siteId = $this->resolveSiteId($validation['data']['dpd_city'], $validation['data']['dpd_county']);
             if (!$siteId) {
                 return json_encode(['success' => false, 'message' => $this->l('Localitatea nu a fost găsită în baza DPD.')]);
@@ -1431,7 +1533,7 @@ public function calculatePrice()
                     $json = $responseSameday['data'];
                     if (isset($json['amount'])) {
                         $amount = (float)$json['amount'];
-                        $amountWithVat = $amount * 1.19;
+                        $amountWithVat = $amount * (1 + ($this->getShippingVatRate($orderId) / 100));
                         $samedayResponse = array(
                             'has_data' => true,
                             'cost' => number_format($amountWithVat, 2, '.', ''),
@@ -1490,7 +1592,7 @@ public function calculatePrice()
                 'platitorEsteDestinatarul' => $destPays,
                 'valoareRamburs' => (float)$validation['data']['dpd_ramburs_value'],
                 'tipPlata' => 'cash',
-                'valoareAsigurare' => $validation['data']['dpd_insurance'] ? (float)$validation['data']['dpd_ramburs_value'] : 0,
+                'valoareAsigurare' => $validation['data']['dpd_insurance'] ? (float)$validation['data']['dpd_insured_value'] : 0,
                 'tarifUrgenta' => $validation['data']['dsc_urgency'] ? 1 : 0,
                 'tarifSambata' => $validation['data']['dpd_saturday_delivery'] ? 1 : 0,
                 'livrareSediu' => 0,
@@ -1504,9 +1606,13 @@ public function calculatePrice()
             if ($responseDsc['success']) {
                 $json = $responseDsc['data'];
                 if (isset($json['totalNet'])) {
+                    // DSC returns `totalNet` without VAT, unlike DPD/Sameday which quote
+                    // the gross price. Add `tva` so all three headline costs are gross and
+                    // the cheapest/medium/priciest ranking compares like with like.
+                    $dscGross = (float)$json['totalNet'] + (float)($json['tva'] ?? 0);
                     $dscResponse = array(
                         'has_data' => true,
-                        'cost' => $json['totalNet'],
+                        'cost' => number_format($dscGross, 2, '.', ''),
                         'message' => 'Cost KM=' . ($json['costKm'] ?? '-') . ', KG=' . ($json['costGreutate'] ?? '-') . ', TVA=' . ($json['tva'] ?? '-'),
                     );
                 } else {
@@ -1547,6 +1653,84 @@ public function calculatePrice()
         ');
     }
 
+    /**
+     * Compact record of what was actually sent to the courier for an AWB (stored in backup_field_seven,
+     * shown as a tooltip in the AWB list). Only options the courier's API receives are recorded.
+     */
+    private function buildAwbOptionsJson($courier, array $data, $weight, $parcelsCount, $returnAwb = '')
+    {
+        $o = array(
+            'cod' => (float)($data['dpd_ramburs_value'] ?? 0),
+            'ins' => !empty($data['dpd_insurance']) ? (float)$data['dpd_insured_value'] : 0,
+            'op' => !empty($data['dpd_open_package']) ? 1 : 0,
+            'kg' => round((float)$weight, 2),
+            'n' => (int)$parcelsCount,
+        );
+        if ($courier === 'DPD' || $courier === 'SAMEDAY') {
+            $o['pf'] = !empty($data['dpd_private_person']) ? 1 : 0;
+            $o['sw'] = !empty($data['awb_swap']) ? 1 : 0;
+        }
+        if ($courier === 'DPD' || $courier === 'DSC') {
+            $o['sat'] = !empty($data['dpd_saturday_delivery']) ? 1 : 0;
+            $o['pay'] = strtoupper((string)($data['dpd_courier_payer'] ?? '')) === 'RECIPIENT' ? 'D' : 'E';
+        }
+        if ($courier === 'DPD') {
+            $o['fr'] = !empty($data['dpd_fragile']) ? 1 : 0;
+            $o['svc'] = (int)($data['dpd_service_id'] ?? 0);
+        }
+        if ($courier === 'DSC') {
+            $o['urg'] = !empty($data['dsc_urgency']) ? 1 : 0;
+            $o['sms'] = !empty($data['dsc_sms']) ? 1 : 0;
+        }
+        if ($returnAwb !== '') {
+            $o['ret'] = (string)$returnAwb;
+        }
+
+        return (string)json_encode($o);
+    }
+
+    private function formatAwbOptionsInfo($json)
+    {
+        $o = json_decode((string)$json, true);
+        if (!is_array($o)) {
+            return '';
+        }
+        $services = array(2505 => 'STANDARD', 2005 => 'CARGO', 2412 => 'PALLET ONE');
+        $lines = array();
+        if (!empty($o['svc'])) {
+            $lines[] = $this->l('Serviciu:') . ' ' . ($services[(int)$o['svc']] ?? (int)$o['svc']);
+        }
+        $lines[] = $this->l('Ramburs:') . ' ' . number_format((float)$o['cod'], 2, '.', '') . ' lei';
+        $lines[] = $this->l('Colete:') . ' ' . (int)$o['n'] . ' · ' . $o['kg'] . ' kg';
+        if (isset($o['pay'])) {
+            $lines[] = $this->l('Plătitor:') . ' ' . ($o['pay'] === 'D' ? 'DEST' : 'EXP');
+        }
+        $flags = array(
+            'pf' => $this->l('Pers. fizică'),
+            'sat' => $this->l('Sâmbătă'),
+            'fr' => $this->l('Fragil'),
+            'op' => $this->l('Deschidere colet'),
+            'sw' => $this->l('Colet la schimb'),
+            'urg' => $this->l('Tarif Urgență'),
+            'sms' => $this->l('SMS'),
+        );
+        $on = array();
+        if ((float)$o['ins'] > 0) {
+            $on[] = $this->l('Asigurare') . ' ' . number_format((float)$o['ins'], 2, '.', '') . ' lei';
+        }
+        foreach ($flags as $key => $label) {
+            if (!empty($o[$key])) {
+                $on[] = $label;
+            }
+        }
+        $lines[] = $this->l('Opțiuni:') . ' ' . ($on ? implode(', ', $on) : '-');
+        if (!empty($o['ret'])) {
+            $lines[] = $this->l('AWB retur:') . ' ' . $o['ret'];
+        }
+
+        return implode("\n", $lines);
+    }
+
     private function insertAwbGroup(
         Db $db,
         int $orderId,
@@ -1558,7 +1742,8 @@ public function calculatePrice()
         string $countyName,
         string $siteId,
         string $courierName,
-        string $dateAdded
+        string $dateAdded,
+        string $optionsJson = ''
     ) {
         $db->insert(
             'globinary_awb_tracking',
@@ -1574,6 +1759,7 @@ public function calculatePrice()
                 'backup_field_four' => pSQL($countyName),
                 'backup_field_five' => pSQL($siteId),
                 'backup_field_six' => pSQL($courierName),
+                'backup_field_seven' => pSQL($optionsJson),
             )
         );
 
@@ -1596,6 +1782,7 @@ public function calculatePrice()
                     'backup_field_four' => pSQL($countyName),
                     'backup_field_five' => pSQL($siteId),
                     'backup_field_six' => pSQL($courierName),
+                    'backup_field_seven' => pSQL($optionsJson),
                 )
             );
         }
@@ -1855,6 +2042,47 @@ public function calculatePrice()
         return array('success' => true, 'data' => $data);
     }
 
+    /**
+     * Sameday extra options (e.g. OPCG = Deschidere colet) are sent as account-specific IDs in serviceTaxes,
+     * one ID per packageType. They come from GET /api/client/services; cached for a day.
+     */
+    private function getSamedayOptionalTaxId($serviceId, $taxCode, $packageType)
+    {
+        $cacheKey = 'GLOBINARYAWB_SAMEDAY_OPT_TAXES';
+        $cached = json_decode((string)Configuration::get($cacheKey), true);
+        $taxes = null;
+        if (is_array($cached) && isset($cached['ts'], $cached['taxes']) && (time() - (int)$cached['ts']) < 86400) {
+            $taxes = $cached['taxes'];
+        }
+
+        if ($taxes === null) {
+            $res = $this->requestSamedayApi('GET', '/api/client/services?countPerPage=100');
+            if (!$res['success']) {
+                return null;
+            }
+            $taxes = array();
+            foreach ((array)($res['data']['data'] ?? array()) as $service) {
+                foreach ((array)($service['serviceOptionalTaxes'] ?? array()) as $tax) {
+                    $taxes[] = array(
+                        'service' => (int)$service['id'],
+                        'code' => (string)$tax['taxCode'],
+                        'type' => (int)$tax['packageType'],
+                        'id' => (int)$tax['id'],
+                    );
+                }
+            }
+            Configuration::updateValue($cacheKey, json_encode(array('ts' => time(), 'taxes' => $taxes)));
+        }
+
+        foreach ($taxes as $tax) {
+            if ($tax['service'] === (int)$serviceId && $tax['code'] === $taxCode && $tax['type'] === (int)$packageType) {
+                return $tax['id'];
+            }
+        }
+
+        return null;
+    }
+
     private function buildSamedayParcels($data)
     {
         $parcels = array();
@@ -1912,7 +2140,7 @@ public function calculatePrice()
 
         $insuredValue = 0.0;
         if (!empty($data['dpd_insurance'])) {
-            $insuredValue = (float)$data['dpd_ramburs_value'] > 0 ? (float)$data['dpd_ramburs_value'] : 0.0;
+            $insuredValue = (float)$data['dpd_insured_value'] > 0 ? (float)$data['dpd_insured_value'] : 0.0;
         }
         $cashOnDelivery = (float)$data['dpd_ramburs_value'] > 0 ? (float)$data['dpd_ramburs_value'] : 0.0;
 
@@ -1945,6 +2173,35 @@ public function calculatePrice()
             'thirdPartyPickup' => '0',
         );
 
+        // Sameday has no fragile option; open-package (OPCG) and swap (SWAP) are account extra options.
+        if (!empty($data['dpd_open_package'])) {
+            $openPackageTaxId = $this->getSamedayOptionalTaxId($serviceId, 'OPCG', $packageType);
+            if (!$openPackageTaxId) {
+                return array('success' => false, 'message' => $this->l('Opțiunea Deschidere colet (OPCG) nu este activă pe contul Sameday pentru acest serviciu.'));
+            }
+            $payload['serviceTaxes'][] = (string)$openPackageTaxId;
+        }
+        if (!empty($data['awb_swap'])) {
+            $swapTaxId = $this->getSamedayOptionalTaxId($serviceId, 'SWAP', $packageType);
+            if (!$swapTaxId) {
+                return array('success' => false, 'message' => $this->l('Opțiunea Colet la schimb (SWAP) nu este activă pe contul Sameday pentru acest serviciu.'));
+            }
+            $payload['serviceTaxes'][] = (string)$swapTaxId;
+        }
+
+        // Only on a real issue: an estimate must not consume/collide with a unique reference.
+        if (!$isEstimate) {
+            $clientReference = $this->buildSamedayClientReference($data['orderId'] ?? 0);
+            if ($clientReference !== '') {
+                $payload['clientInternalReference'] = $clientReference;
+            }
+
+            $observation = $this->buildAwbObservations($data['orderId'] ?? 0, $data['dpd_shipment_note'] ?? '');
+            if ($observation !== '') {
+                $payload['observation'] = $observation;
+            }
+        }
+
         if (!empty($contactPersonId)) {
             $payload['contactPerson'] = (string)$contactPersonId;
         }
@@ -1971,7 +2228,7 @@ public function calculatePrice()
             'method' => $method,
             'url' => $url,
             'http_code' => $httpCode,
-            'payload' => $payload,
+            'payload' => is_array($payload) ? array_diff_key($payload, array('userName' => 1, 'password' => 1)) : $payload,
             'response' => $response,
         );
         @file_put_contents($logDir . '/dpd_api.log', json_encode($entry, JSON_UNESCAPED_UNICODE) . "
@@ -1981,7 +2238,7 @@ public function calculatePrice()
     private function requestDpdApi($method, $url, $payload, $isBinary = false)
     {
         $ch = curl_init($url);
-        $accept = $isBinary ? 'application/pdf' : 'application/json';
+        $accept = 'application/json';
         curl_setopt_array($ch, array(
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_HTTPHEADER => array('Content-Type: application/json', 'Accept: ' . $accept),
@@ -2167,6 +2424,95 @@ public function calculatePrice()
     }
 
 
+    /**
+     * Prefixes the order reference onto the operator note for couriers whose only
+     * free-text field is an observations field: DSC `observatii` (API v2.0.5 has no
+     * dedicated reference field) and Sameday `observation`. DPD carries it in `ref1`.
+     */
+    private function buildAwbObservations($orderId, $note)
+    {
+        $note = trim((string)$note);
+
+        $reference = '';
+        if ((int)$orderId > 0) {
+            $order = new Order((int)$orderId);
+            if (Validate::isLoadedObject($order)) {
+                $reference = trim((string)$order->reference);
+            }
+        }
+
+        if ($reference === '') {
+            return $note;
+        }
+
+        // Operator already typed the reference - do not duplicate it.
+        if ($note !== '' && stripos($note, $reference) !== false) {
+            return $note;
+        }
+
+        $prefix = 'Comanda ' . $reference;
+
+        return $note === '' ? $prefix : $prefix . ' - ' . $note;
+    }
+
+    /**
+     * Sameday's estimate-cost endpoint returns the net `amount` only - it has no VAT
+     * field, unlike DPD (`vat`) and DSC (`tva`). The rate is therefore resolved from
+     * PrestaShop's carrier tax rules for the order's delivery address instead of being
+     * hardcoded, so it follows any future VAT change on its own.
+     */
+    private function getShippingVatRate($orderId)
+    {
+        $rate = 0.0;
+
+        if ((int)$orderId > 0) {
+            $order = new Order((int)$orderId);
+            if (Validate::isLoadedObject($order)) {
+                $rate = (float)Tax::getCarrierTaxRate(
+                    (int)$order->id_carrier,
+                    (int)$order->id_address_delivery
+                );
+            }
+        }
+
+        // Carrier has no tax rules group: fall back to the shop's standard (highest) rate.
+        if ($rate <= 0) {
+            $rate = (float)Db::getInstance()->getValue(
+                'SELECT MAX(`rate`) FROM `' . _DB_PREFIX_ . 'tax` WHERE `active` = 1'
+            );
+        }
+
+        return $rate > 0 ? $rate : 21.0;
+    }
+
+    /**
+     * Sameday `clientInternalReference` (API v3.3) is shown in the cash-on-delivery
+     * ledger and must always be unique, so a re-issued AWB for the same order gets a
+     * -2, -3, ... suffix instead of colliding with the previous one.
+     */
+    private function buildSamedayClientReference($orderId)
+    {
+        if ((int)$orderId <= 0) {
+            return '';
+        }
+
+        $order = new Order((int)$orderId);
+        if (!Validate::isLoadedObject($order)) {
+            return '';
+        }
+
+        $reference = trim((string)$order->reference);
+        if ($reference === '') {
+            return '';
+        }
+
+        $issued = (int)Db::getInstance()->getValue('
+            SELECT COUNT(*) FROM `' . _DB_PREFIX_ . 'globinary_awb_tracking`
+            WHERE `order_id` = ' . (int)$orderId);
+
+        return $issued > 0 ? $reference . '-' . ($issued + 1) : $reference;
+    }
+
     private function requestDscIssueAwb($payload, $credentials)
     {
         $resp = $this->requestDscApi('POST', 'https://app.curierdragonstar.ro/awb/send', $payload, $credentials);
@@ -2244,6 +2590,86 @@ public function calculatePrice()
         return array('success' => false, 'message' => $lastMessage, 'debug' => $lastDebug);
     }
 
+    private function normalizeMoneyAmount($value)
+    {
+        $normalized = trim((string)$value);
+        $normalized = str_replace(array("\xc2\xa0", ' '), '', $normalized);
+        $normalized = str_replace(',', '.', $normalized);
+        $normalized = preg_replace('/[^0-9.\-]/', '', $normalized);
+
+        if ($normalized === '' || $normalized === '-' || $normalized === '.') {
+            return 0.0;
+        }
+
+        return (float)$normalized;
+    }
+
+    private function isCnpLikeValue($value)
+    {
+        return (bool)preg_match('/^\d{13}$/', trim((string)$value));
+    }
+
+    private function buildAwbRecipientName($address)
+    {
+        if (!Validate::isLoadedObject($address)) {
+            return '';
+        }
+
+        $personName = trim((string)$address->firstname . ' ' . (string)$address->lastname);
+        $company = trim((string)$address->company);
+        if ($company !== '' && !$this->isCnpLikeValue($company)) {
+            return trim($company . ' (' . $personName . ')');
+        }
+
+        return $personName;
+    }
+
+    private function sanitizeAwbRecipientName($value, $orderId = 0)
+    {
+        $clientName = trim((string)$value);
+        $contactName = '';
+        if (strpos($clientName, '(') !== false && strpos($clientName, ')') !== false) {
+            preg_match('/\((.*?)\)/', $clientName, $m);
+            if (!empty($m[1])) {
+                $contactName = trim($m[1]);
+                $clientName = trim(str_replace('(' . $contactName . ')', '', $clientName));
+            }
+        }
+
+        if ($this->isCnpLikeValue($clientName)) {
+            if ($contactName !== '') {
+                $clientName = $contactName;
+                $contactName = '';
+            } else {
+                $clientName = $this->getOrderDeliveryPersonName((int)$orderId);
+            }
+        }
+
+        return array(
+            'client_name' => trim($clientName),
+            'contact_name' => trim($contactName),
+        );
+    }
+
+    private function getOrderDeliveryPersonName($orderId)
+    {
+        if ($orderId <= 0) {
+            return '';
+        }
+
+        $order = new Order((int)$orderId);
+        if (!Validate::isLoadedObject($order)) {
+            return '';
+        }
+
+        $address = new Address((int)$order->id_address_delivery);
+        if (!Validate::isLoadedObject($address)) {
+            return '';
+        }
+
+        return trim((string)$address->firstname . ' ' . (string)$address->lastname);
+    }
+
     private function validateDpdRequest($data)
     {
         $required = array('dpd_service_id', 'dpd_parcels_count', 'dpd_total_weight', 'dpd_length', 'dpd_width', 'dpd_height', 'dpd_client_name', 'dpd_phone', 'dpd_email', 'dpd_city', 'dpd_county');
@@ -2255,6 +2681,10 @@ public function calculatePrice()
 
         if (!Validate::isEmail($data['dpd_email'])) {
             return array('success' => false, 'message' => $this->l('Email invalid.'));
+        }
+
+        if (!empty($data['dpd_insurance']) && (float)($data['dpd_insured_value'] ?? 0) <= 0) {
+            return array('success' => false, 'message' => $this->l('Suma asigurată trebuie să fie mai mare decât 0.'));
         }
 
         $street = $this->extractStreetNameAndNumber($data['dpd_street_address']);
@@ -2270,8 +2700,24 @@ public function calculatePrice()
     private function buildDpdParcels($extraPackages, $data)
     {
         $parcels = array();
-        $extraPackages = array_slice($extraPackages, 0, 10);
         $idx = 1;
+
+        $mainWeight = (float)($data['dpd_total_weight'] ?? 1);
+        if ($mainWeight <= 0) {
+            $mainWeight = 1.0;
+        }
+        $parcels[] = array(
+            'seqNo' => $idx++,
+            'weight' => $mainWeight,
+            'size' => array(
+                'width' => (int)$data['dpd_width'],
+                'height' => (int)$data['dpd_height'],
+                'depth' => (int)$data['dpd_length'],
+            ),
+            'ref1' => substr((string)($data['dpd_shipment_note'] ?? ''), 0, 20),
+        );
+
+        $extraPackages = array_slice((array)$extraPackages, 0, 9);
         foreach ($extraPackages as $pkg) {
             $weight = (float)($pkg['weight'] ?? 0);
             if ($weight <= 0) {
@@ -2289,28 +2735,17 @@ public function calculatePrice()
             );
         }
 
-        if (empty($parcels)) {
-            $weight = (float)($data['dpd_total_weight'] ?? 1);
-            if ($weight <= 0) {
-                $weight = 1.0;
-            }
-            $parcels[] = array(
-                'seqNo' => 1,
-                'weight' => $weight,
-                'size' => array(
-                    'width' => (int)$data['dpd_width'],
-                    'height' => (int)$data['dpd_height'],
-                    'depth' => (int)$data['dpd_length'],
-                ),
-                'ref1' => substr((string)($data['dpd_shipment_note'] ?? ''), 0, 20),
-            );
-        }
-
         return $parcels;
     }
 
     private function prepareDpdPayload($data, $siteId, $credentials, $isPriceCalculation)
     {
+        $parcels = $this->buildDpdParcels($data['extra_packages'] ?? array(), $data);
+        $totalWeight = 0.0;
+        foreach ($parcels as $parcel) {
+            $totalWeight += (float)$parcel['weight'];
+        }
+
         $payload = array(
             'userName' => $credentials['user'],
             'password' => $credentials['pass'],
@@ -2320,11 +2755,11 @@ public function calculatePrice()
                 'additionalServices' => array(),
             ),
             'content' => array(
-                'parcelsCount' => (int)$data['dpd_parcels_count'],
-                'totalWeight' => (float)$data['dpd_total_weight'],
-                'contents' => 'Produse Globinary',
+                'parcelsCount' => count($parcels),
+                'totalWeight' => round($totalWeight, 3),
+                'contents' => $this->getShipmentContentsText(),
                 'package' => 'CUTIE',
-                'parcels' => array(),
+                'parcels' => $parcels,
             ),
             'payment' => array('courierServicePayer' => $data['dpd_courier_payer']),
             'recipient' => array(
@@ -2359,7 +2794,7 @@ public function calculatePrice()
         }
         if (!empty($data['dpd_insurance'])) {
             $payload['service']['additionalServices']['declaredValue'] = array(
-                'amount' => (float)$data['dpd_ramburs_value'],
+                'amount' => (float)$data['dpd_insured_value'],
             );
         }
         if (!empty($data['dpd_fragile'])) {
@@ -2367,6 +2802,24 @@ public function calculatePrice()
                 $payload['service']['additionalServices']['declaredValue'] = array();
             }
             $payload['service']['additionalServices']['declaredValue']['fragile'] = true;
+        }
+        if (!empty($data['dpd_open_package'])) {
+            $returnServiceId = (int)$data['dpd_service_id'];
+            if ($isPriceCalculation && !empty($payload['service']['serviceIds'][0])) {
+                $returnServiceId = (int)$payload['service']['serviceIds'][0];
+            }
+            $payload['service']['additionalServices']['obpd'] = array(
+                'option' => 'OPEN',
+                'returnShipmentServiceId' => $returnServiceId,
+                'returnShipmentPayer' => 'SENDER',
+            );
+        }
+
+        if (!empty($data['awb_swap'])) {
+            $swapServiceId = $isPriceCalculation ? (int)$payload['service']['serviceIds'][0] : (int)$payload['service']['serviceId'];
+            $payload['service']['additionalServices']['returns'] = array(
+                'swap' => array('serviceId' => $swapServiceId, 'parcelsCount' => 1),
+            );
         }
 
         // DPD calculate/create expects an object here, not an empty array.
@@ -2915,9 +3368,27 @@ public function calculatePrice()
         return $ordered;
     }
 
+    private function getDscStatusCodes()
+    {
+        return array(
+            'Livrat' => 'Livrat',
+        );
+    }
+
     private function getSamedayStatusConfigKey($code)
     {
         return 'GLOBINARYAWB_SAMEDAY_STATUS_' . (string)$code;
+    }
+
+    private function getDscStatusConfigKey($code)
+    {
+        $code = preg_replace('/[^A-Za-z0-9_]+/', '_', (string)$code);
+        $code = trim($code, '_');
+        if ($code === '') {
+            $code = 'UNKNOWN';
+        }
+
+        return 'GLOBINARYAWB_DSC_STATUS_' . Tools::strtoupper($code);
     }
 
     private function getDpdStatusConfigKey($code)
@@ -2926,6 +3397,18 @@ public function calculatePrice()
             return 'GLOBINARYAWB_DPD_STATUS_NEG14';
         }
         return 'GLOBINARYAWB_DPD_STATUS_' . $code;
+    }
+
+    private function getDpdStatusConfigKeys($code)
+    {
+        if ((string)$code === '-14') {
+            return array(
+                'GLOBINARYAWB_DPD_STATUS_NEG14',
+                'GLOBINARYAWB_DPD_STATUS_-14',
+            );
+        }
+
+        return array($this->getDpdStatusConfigKey($code));
     }
 
     private function getOrderStateOptions()
@@ -2952,9 +3435,16 @@ public function calculatePrice()
         $required = array('148', '-14', '111', '124');
         $missing = array();
         foreach ($required as $code) {
-            $raw = Configuration::get($this->getDpdStatusConfigKey($code));
-            $val = is_numeric($raw) ? (int)$raw : 0;
-            if ($val <= 0) {
+            $hasMapping = false;
+            foreach ($this->getDpdStatusConfigKeys($code) as $key) {
+                $raw = Configuration::get($key);
+                $val = is_numeric($raw) ? (int)$raw : 0;
+                if ($val > 0) {
+                    $hasMapping = true;
+                    break;
+                }
+            }
+            if (!$hasMapping) {
                 $missing[] = $code;
             }
         }
@@ -2965,12 +3455,19 @@ public function calculatePrice()
     {
         $courier = strtoupper((string)$courier);
         if ($courier === 'SAMEDAY') {
-            $key = $this->getSamedayStatusConfigKey($operationCode);
+            $keys = array($this->getSamedayStatusConfigKey($operationCode));
+        } elseif ($courier === 'DSC') {
+            $keys = array($this->getDscStatusConfigKey($operationCode));
         } else {
-            $key = $this->getDpdStatusConfigKey($operationCode);
+            $keys = $this->getDpdStatusConfigKeys($operationCode);
         }
-        $val = (int)Configuration::get($key);
-        return $val > 0 ? $val : null;
+        foreach ($keys as $key) {
+            $val = (int)Configuration::get($key);
+            if ($val > 0) {
+                return $val;
+            }
+        }
+        return null;
     }
 
     private function updatePrestaShopOrderStatus($orderId, $operationCode, $awbNumbers, $courier = 'DPD')
@@ -2993,7 +3490,7 @@ public function calculatePrice()
         $history = new OrderHistory();
         $history->id_order = $orderId;
         $history->changeIdOrderState($newOrderStatus, $orderId);
-        $history->addWithemail();
+        $history->add();
 
         if (Configuration::get('GLOBINARYAWB_EMAIL_NOTIF')) {
             $this->sendCustomerEmail($orderId, $operationCode, $awbNumbers);
@@ -3021,7 +3518,7 @@ public function calculatePrice()
         $history = new OrderHistory();
         $history->id_order = $orderId;
         $history->changeIdOrderState($targetStatus, $orderId);
-        $history->addWithemail();
+        $history->add();
 
         return "Order #$orderId status updated on AWB issue to PrestaShop status ID: $targetStatus.";
     }
@@ -3041,9 +3538,10 @@ public function calculatePrice()
             return json_encode(['success' => false, 'message' => $this->l('AWB-ul nu a fost găsit.')]);
         }
         $courier = strtoupper((string)($row['backup_field_six'] ?? 'DPD'));
+        $paperSize = in_array($format, array('A4', 'A6'), true) ? $format : 'A6';
 
         if ($courier === 'SAMEDAY') {
-            $resp = $this->requestSamedayApi('GET', '/api/awb/download/' . urlencode($awbNumber), null, true);
+            $resp = $this->requestSamedayApi('GET', '/api/awb/download/' . urlencode($awbNumber) . '/' . $paperSize, null, true);
             if (!$resp['success']) {
                 return json_encode(['success' => false, 'message' => $resp['message']]);
             }
@@ -3094,8 +3592,6 @@ public function calculatePrice()
         if (!$credentials['success']) {
             return json_encode(['success' => false, 'message' => $credentials['message']]);
         }
-
-        $paperSize = in_array($format, array('A4', 'A6'), true) ? $format : 'A6';
 
         $awbRows = $db->executeS('SELECT `awb_number`, `backup_field_three` FROM `' . _DB_PREFIX_ . 'globinary_awb_tracking` WHERE `order_id` = ' . (int)$row['order_id'] . ' AND `awb_number` = "' . pSQL($row['awb_number']) . '"');
         $awbIds = array();
@@ -3249,13 +3745,71 @@ public function calculatePrice()
 
     public function updateAllAwbStatuses()
     {
+        $this->ensureAwbTrackingQueueColumns();
+        $this->ensureStatusHistoryTable();
+
+        $runId = date('YmdHis') . '-' . Tools::passwdGen(6);
+        $this->logStatusHistory(array(
+            'run_id' => $runId,
+            'event_type' => 'run_start',
+            'success' => 1,
+            'message' => 'Cron status sync started.',
+        ));
+
+        $skipStates = $this->getCronSkippedOrderStateIds();
+        if (empty($skipStates)) {
+            Logger::addLog('[Globinary AWB] Cron status update skipped: no excluded order statuses configured.', 2);
+            $this->logStatusHistory(array(
+                'run_id' => $runId,
+                'event_type' => 'run_skipped',
+                'success' => 0,
+                'action' => 'missing_skip_statuses',
+                'message' => 'Cron skipped: no excluded order statuses configured.',
+            ));
+            return 0;
+        }
+
         $db = Db::getInstance();
-        $rows = $db->executeS('SELECT DISTINCT `order_id`, `awb_number`, `backup_field_six` FROM `' . _DB_PREFIX_ . 'globinary_awb_tracking` WHERE `awb_number` <> ""');
+        $lookbackDays = $this->getCronLookbackDays();
+        $cronStartDate = '2026-05-06 00:00:00';
+        $batchLimit = 50;
+        $skipSql = implode(',', array_map('intval', $skipStates));
+
+        $rows = $db->executeS(
+            'SELECT DISTINCT a.`order_id`, a.`awb_number`, a.`backup_field_six`, a.`failure_count`
+            FROM `' . _DB_PREFIX_ . 'globinary_awb_tracking` a
+            INNER JOIN `' . _DB_PREFIX_ . 'orders` o ON o.`id_order` = a.`order_id`
+            WHERE a.`awb_number` <> ""
+                AND o.`date_add` >= DATE_SUB(NOW(), INTERVAL ' . (int)$lookbackDays . ' DAY)
+                AND o.`date_add` >= "' . pSQL($cronStartDate) . '"
+                AND o.`current_state` NOT IN (' . $skipSql . ')
+                AND (a.`tracking_closed` IS NULL OR a.`tracking_closed` = 0)
+                AND (a.`next_check_at` IS NULL OR a.`next_check_at` <= NOW())
+            ORDER BY COALESCE(a.`next_check_at`, a.`awb_date_added`, o.`date_add`) ASC
+            LIMIT ' . (int)$batchLimit
+        );
+
+        $this->logStatusHistory(array(
+            'run_id' => $runId,
+            'event_type' => 'run_selection',
+            'success' => 1,
+            'message' => 'Eligible AWBs selected for this run: ' . count($rows),
+            'details_json' => array(
+                'lookback_days' => $lookbackDays,
+                'cron_start_date' => $cronStartDate,
+                'batch_limit' => $batchLimit,
+                'skip_order_states' => $skipStates,
+            ),
+        ));
+
         $updated = 0;
         foreach ($rows as $row) {
             $mainAwb = (string)$row['awb_number'];
             $orderId = (int)$row['order_id'];
             $courier = strtoupper((string)($row['backup_field_six'] ?? 'DPD'));
+            $where = $this->buildAwbMainWhereClause($orderId, $mainAwb);
+            $order = new Order($orderId);
+            $orderStatusBefore = Validate::isLoadedObject($order) ? (int)$order->current_state : null;
 
             $statusRes = null;
             if ($courier === 'SAMEDAY') {
@@ -3265,21 +3819,56 @@ public function calculatePrice()
             } else {
                 $credentials = $this->getDpdCredentials();
                 if (!$credentials['success']) {
+                    $this->markAwbStatusCheckFailed($where, (int)($row['failure_count'] ?? 0));
+                    $this->logStatusHistory(array(
+                        'run_id' => $runId,
+                        'event_type' => 'awb_failed',
+                        'order_id' => $orderId,
+                        'awb_number' => $mainAwb,
+                        'courier' => $courier,
+                        'order_status_before' => $orderStatusBefore,
+                        'order_status_before_name' => $this->getOrderStateName($orderStatusBefore),
+                        'action' => 'credentials_failed',
+                        'success' => 0,
+                        'message' => (string)($credentials['message'] ?? 'Courier credentials unavailable.'),
+                    ));
                     continue;
                 }
                 $statusRes = $this->getAwbStatusFromApi($credentials, $mainAwb);
             }
 
             if (!$statusRes || empty($statusRes['success'])) {
+                $this->markAwbStatusCheckFailed($where, (int)($row['failure_count'] ?? 0));
+                $this->logStatusHistory(array(
+                    'run_id' => $runId,
+                    'event_type' => 'awb_failed',
+                    'order_id' => $orderId,
+                    'awb_number' => $mainAwb,
+                    'courier' => $courier,
+                    'order_status_before' => $orderStatusBefore,
+                    'order_status_before_name' => $this->getOrderStateName($orderStatusBefore),
+                    'action' => 'status_api_failed',
+                    'success' => 0,
+                    'message' => is_array($statusRes) && !empty($statusRes['message'])
+                        ? (string)$statusRes['message']
+                        : 'Courier status API failed.',
+                    'details_json' => is_array($statusRes) ? $statusRes : null,
+                ));
                 continue;
             }
 
             $now = date('Y-m-d H:i:s');
             $operationCode = (string)($statusRes['operation_code'] ?? '');
-            $where = $this->buildAwbMainWhereClause($orderId, $mainAwb);
+            $mappedOrderStatus = $operationCode !== '' ? $this->getMappedOrderStateId($operationCode, $courier) : null;
+            $trackingClosed = $mappedOrderStatus !== null && in_array((int)$mappedOrderStatus, $skipStates, true);
+
             $updateData = array(
                 'current_status' => pSQL($statusRes['status'] ?? '-'),
                 'last_status_change' => pSQL($now),
+                'last_checked_at' => pSQL($now),
+                'next_check_at' => pSQL(date('Y-m-d H:i:s', strtotime('+30 minutes'))),
+                'tracking_closed' => $trackingClosed ? 1 : 0,
+                'failure_count' => 0,
             );
             if ($operationCode !== '') {
                 $updateData['operation_code'] = pSQL($operationCode);
@@ -3288,13 +3877,244 @@ public function calculatePrice()
             $db->update('globinary_awb_tracking', $updateData, $where);
 
             if ($operationCode !== '') {
-                $this->updatePrestaShopOrderStatus($orderId, $operationCode, array($mainAwb), $courier);
+                $statusMessage = $this->updatePrestaShopOrderStatus($orderId, $operationCode, array($mainAwb), $courier);
+            } else {
+                $statusMessage = 'No courier operation code returned; order status not changed.';
             }
+
+            $orderAfter = new Order($orderId);
+            $orderStatusAfter = Validate::isLoadedObject($orderAfter) ? (int)$orderAfter->current_state : null;
+            $action = $trackingClosed ? 'status_updated_tracking_closed' : 'status_updated';
+            if ((int)$orderStatusBefore !== (int)$orderStatusAfter) {
+                $action .= '_order_changed';
+            }
+
+            $this->logStatusHistory(array(
+                'run_id' => $runId,
+                'event_type' => 'awb_checked',
+                'order_id' => $orderId,
+                'awb_number' => $mainAwb,
+                'courier' => $courier,
+                'awb_status' => (string)($statusRes['status'] ?? '-'),
+                'operation_code' => $operationCode,
+                'order_status_before' => $orderStatusBefore,
+                'order_status_before_name' => $this->getOrderStateName($orderStatusBefore),
+                'mapped_order_status' => $mappedOrderStatus,
+                'mapped_order_status_name' => $this->getOrderStateName($mappedOrderStatus),
+                'order_status_after' => $orderStatusAfter,
+                'order_status_after_name' => $this->getOrderStateName($orderStatusAfter),
+                'action' => $action,
+                'success' => 1,
+                'message' => $statusMessage,
+                'details_json' => array(
+                    'tracking_closed' => $trackingClosed,
+                    'next_check_at' => $updateData['next_check_at'],
+                    'status_response' => $statusRes,
+                ),
+            ));
 
             $updated++;
         }
 
+        $this->logStatusHistory(array(
+            'run_id' => $runId,
+            'event_type' => 'run_end',
+            'success' => 1,
+            'message' => 'Cron status sync finished. AWBs checked: ' . $updated,
+            'details_json' => array('checked' => $updated),
+        ));
+
         return $updated;
+    }
+
+    private function ensureAwbTrackingQueueColumns()
+    {
+        $columns = array(
+            'last_checked_at' => 'DATETIME DEFAULT NULL',
+            'next_check_at' => 'DATETIME DEFAULT NULL',
+            'tracking_closed' => 'TINYINT(1) NOT NULL DEFAULT 0',
+            'failure_count' => 'INT(11) NOT NULL DEFAULT 0',
+        );
+
+        foreach ($columns as $column => $definition) {
+            $exists = Db::getInstance()->getValue(
+                'SELECT COUNT(*)
+                FROM INFORMATION_SCHEMA.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE()
+                    AND TABLE_NAME = "' . pSQL(_DB_PREFIX_ . 'globinary_awb_tracking') . '"
+                    AND COLUMN_NAME = "' . pSQL($column) . '"'
+            );
+            if (!$exists) {
+                Db::getInstance()->execute(
+                    'ALTER TABLE `' . _DB_PREFIX_ . 'globinary_awb_tracking` ADD `' . bqSQL($column) . '` ' . $definition
+                );
+            }
+        }
+    }
+
+    private function markAwbStatusCheckFailed($where, $currentFailureCount)
+    {
+        $nextFailureCount = max(0, (int)$currentFailureCount) + 1;
+        $delayMinutes = min(1440, 30 * (int)pow(2, min($nextFailureCount - 1, 5)));
+        $now = date('Y-m-d H:i:s');
+
+        Db::getInstance()->update(
+            'globinary_awb_tracking',
+            array(
+                'last_checked_at' => pSQL($now),
+                'next_check_at' => pSQL(date('Y-m-d H:i:s', strtotime('+' . $delayMinutes . ' minutes'))),
+                'failure_count' => (int)$nextFailureCount,
+            ),
+            $where
+        );
+    }
+
+    public function ensureStatusHistoryTable()
+    {
+        return Db::getInstance()->execute(
+            'CREATE TABLE IF NOT EXISTS `' . _DB_PREFIX_ . 'globinary_awb_status_history` (
+                `id_globinary_awb_status_history` int(11) NOT NULL AUTO_INCREMENT,
+                `run_id` varchar(64) DEFAULT NULL,
+                `created_at` datetime NOT NULL,
+                `event_type` varchar(32) NOT NULL,
+                `order_id` int(11) DEFAULT NULL,
+                `awb_number` varchar(255) DEFAULT NULL,
+                `courier` varchar(32) DEFAULT NULL,
+                `awb_status` varchar(255) DEFAULT NULL,
+                `operation_code` varchar(64) DEFAULT NULL,
+                `order_status_before` int(11) DEFAULT NULL,
+                `order_status_before_name` varchar(255) DEFAULT NULL,
+                `mapped_order_status` int(11) DEFAULT NULL,
+                `mapped_order_status_name` varchar(255) DEFAULT NULL,
+                `order_status_after` int(11) DEFAULT NULL,
+                `order_status_after_name` varchar(255) DEFAULT NULL,
+                `action` varchar(64) DEFAULT NULL,
+                `success` tinyint(1) NOT NULL DEFAULT 0,
+                `message` text DEFAULT NULL,
+                `details_json` text DEFAULT NULL,
+                PRIMARY KEY (`id_globinary_awb_status_history`),
+                INDEX `idx_run_id` (`run_id`),
+                INDEX `idx_created_at` (`created_at`),
+                INDEX `idx_order_id` (`order_id`),
+                INDEX `idx_awb_number` (`awb_number`)
+            ) ENGINE=' . _MYSQL_ENGINE_ . ' DEFAULT CHARSET=utf8;'
+        );
+    }
+
+    private function logStatusHistory(array $data)
+    {
+        $this->ensureStatusHistoryTable();
+
+        $details = $data['details_json'] ?? null;
+        if (is_array($details) || is_object($details)) {
+            $details = json_encode($details, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        }
+
+        return Db::getInstance()->insert('globinary_awb_status_history', array(
+            'run_id' => pSQL((string)($data['run_id'] ?? '')),
+            'created_at' => pSQL((string)($data['created_at'] ?? date('Y-m-d H:i:s'))),
+            'event_type' => pSQL((string)($data['event_type'] ?? 'event')),
+            'order_id' => isset($data['order_id']) ? (int)$data['order_id'] : null,
+            'awb_number' => isset($data['awb_number']) ? pSQL((string)$data['awb_number']) : null,
+            'courier' => isset($data['courier']) ? pSQL((string)$data['courier']) : null,
+            'awb_status' => isset($data['awb_status']) ? pSQL((string)$data['awb_status']) : null,
+            'operation_code' => isset($data['operation_code']) ? pSQL((string)$data['operation_code']) : null,
+            'order_status_before' => isset($data['order_status_before']) ? (int)$data['order_status_before'] : null,
+            'order_status_before_name' => isset($data['order_status_before_name']) ? pSQL((string)$data['order_status_before_name']) : null,
+            'mapped_order_status' => isset($data['mapped_order_status']) ? (int)$data['mapped_order_status'] : null,
+            'mapped_order_status_name' => isset($data['mapped_order_status_name']) ? pSQL((string)$data['mapped_order_status_name']) : null,
+            'order_status_after' => isset($data['order_status_after']) ? (int)$data['order_status_after'] : null,
+            'order_status_after_name' => isset($data['order_status_after_name']) ? pSQL((string)$data['order_status_after_name']) : null,
+            'action' => isset($data['action']) ? pSQL((string)$data['action']) : null,
+            'success' => !empty($data['success']) ? 1 : 0,
+            'message' => isset($data['message']) ? pSQL((string)$data['message']) : null,
+            'details_json' => $details !== null ? pSQL((string)$details) : null,
+        ));
+    }
+
+    private function getOrderStateName($orderStateId)
+    {
+        $orderStateId = (int)$orderStateId;
+        if ($orderStateId <= 0) {
+            return null;
+        }
+
+        $state = new OrderState($orderStateId, (int)Configuration::get('PS_LANG_DEFAULT'));
+        return Validate::isLoadedObject($state) ? (string)$state->name : null;
+    }
+
+    public function getStatusHistoryToken()
+    {
+        $token = (string)Configuration::get('GLOBINARYAWB_STATUS_HISTORY_TOKEN', '');
+        if ($token === '') {
+            $token = Tools::passwdGen(32);
+            Configuration::updateValue('GLOBINARYAWB_STATUS_HISTORY_TOKEN', $token);
+        }
+
+        return $token;
+    }
+
+    private function getCronSkippedOrderStateIds()
+    {
+        return $this->normalizeOrderStateIds(Configuration::get('GLOBINARYAWB_CRON_SKIP_ORDER_STATES', ''));
+    }
+
+    private function normalizeOrderStateIds($value)
+    {
+        if (is_string($value)) {
+            $value = trim($value);
+            if ($value === '') {
+                return array();
+            }
+            $value = explode(',', $value);
+        }
+
+        if (!is_array($value)) {
+            return array();
+        }
+
+        $ids = array();
+        foreach ($value as $id) {
+            $id = (int)$id;
+            if ($id > 0) {
+                $ids[] = $id;
+            }
+        }
+
+        return array_values(array_unique($ids));
+    }
+
+    private function getCronLookbackDays($value = null)
+    {
+        if ($value === null) {
+            $value = Configuration::get('GLOBINARYAWB_CRON_LOOKBACK_DAYS', 30);
+        }
+
+        $days = (int)$value;
+        if ($days < 1) {
+            return 30;
+        }
+        if ($days > 365) {
+            return 365;
+        }
+
+        return $days;
+    }
+
+    private function getShipmentContentsText()
+    {
+        return $this->normalizeShipmentContents(Configuration::get('GLOBINARYAWB_SHIPMENT_CONTENTS', ''));
+    }
+
+    private function normalizeShipmentContents($value)
+    {
+        $value = trim((string)$value);
+        $value = preg_replace('/\s+/', ' ', $value);
+        if ($value === null) {
+            return '';
+        }
+
+        return Tools::substr($value, 0, 100);
     }
 
     private function getSamedayStatusForAwb($awbNumber)
@@ -3352,15 +4172,21 @@ public function calculatePrice()
         }
 
         $data = (array)($resp['data'] ?? array());
-        $status = (string)($data['status'] ?? $data['message'] ?? '');
+        $status = trim((string)($data['status'] ?? ''));
         if ($status === '') {
-            return array('success' => false, 'message' => $this->l('Răspuns invalid de la DSC (status lipsă).'));
+            $apiMessage = trim((string)($data['message'] ?? ''));
+            return array(
+                'success' => false,
+                'message' => $apiMessage !== ''
+                    ? ($this->l('DSC nu a confirmat statusul AWB: ') . $apiMessage)
+                    : $this->l('Răspuns invalid de la DSC (status lipsă).')
+            );
         }
 
         return array(
             'success' => true,
             'status' => $status,
-            'operation_code' => (string)($data['statusCode'] ?? $data['status_code'] ?? ''),
+            'operation_code' => (string)($data['statusCode'] ?? $data['status_code'] ?? $status),
         );
     }
 

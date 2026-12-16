@@ -1,10 +1,10 @@
-# GLOBINARY AWB Romania (PrestaShop 8)
+# GLOBINARY AWB Romania (PrestaShop 8/9)
 
 ## Overview
 DPD-first AWB/tracking module for Romania. Sameday and Dragon Star Courier will be added later.
 
 ## Requirements
-- PrestaShop 8.x
+- PrestaShop 8.x / 9.x
 - PHP 8.1+
 - cURL enabled
 

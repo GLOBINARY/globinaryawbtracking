@@ -10,6 +10,10 @@ $sql[] = 'CREATE TABLE IF NOT EXISTS `' . _DB_PREFIX_ . 'globinary_awb_tracking`
     `operation_code` varchar(255),
     `awb_date_added` datetime DEFAULT NULL,
     `last_status_change` DATETIME DEFAULT NULL,
+    `last_checked_at` DATETIME DEFAULT NULL,
+    `next_check_at` DATETIME DEFAULT NULL,
+    `tracking_closed` TINYINT(1) NOT NULL DEFAULT 0,
+    `failure_count` INT(11) NOT NULL DEFAULT 0,
     `backup_field_one` varchar(255),
     `backup_field_two` varchar(255),
     `backup_field_three` varchar(255),
@@ -21,6 +25,33 @@ $sql[] = 'CREATE TABLE IF NOT EXISTS `' . _DB_PREFIX_ . 'globinary_awb_tracking`
     `backup_field_nine` varchar(255),
     `backup_field_ten` varchar(255),
     PRIMARY KEY (`id_globinary_awb_tracking`)
+) ENGINE=' . _MYSQL_ENGINE_ . ' DEFAULT CHARSET=utf8;';
+
+$sql[] = 'CREATE TABLE IF NOT EXISTS `' . _DB_PREFIX_ . 'globinary_awb_status_history` (
+    `id_globinary_awb_status_history` int(11) NOT NULL AUTO_INCREMENT,
+    `run_id` varchar(64) DEFAULT NULL,
+    `created_at` datetime NOT NULL,
+    `event_type` varchar(32) NOT NULL,
+    `order_id` int(11) DEFAULT NULL,
+    `awb_number` varchar(255) DEFAULT NULL,
+    `courier` varchar(32) DEFAULT NULL,
+    `awb_status` varchar(255) DEFAULT NULL,
+    `operation_code` varchar(64) DEFAULT NULL,
+    `order_status_before` int(11) DEFAULT NULL,
+    `order_status_before_name` varchar(255) DEFAULT NULL,
+    `mapped_order_status` int(11) DEFAULT NULL,
+    `mapped_order_status_name` varchar(255) DEFAULT NULL,
+    `order_status_after` int(11) DEFAULT NULL,
+    `order_status_after_name` varchar(255) DEFAULT NULL,
+    `action` varchar(64) DEFAULT NULL,
+    `success` tinyint(1) NOT NULL DEFAULT 0,
+    `message` text DEFAULT NULL,
+    `details_json` text DEFAULT NULL,
+    PRIMARY KEY (`id_globinary_awb_status_history`),
+    INDEX `idx_run_id` (`run_id`),
+    INDEX `idx_created_at` (`created_at`),
+    INDEX `idx_order_id` (`order_id`),
+    INDEX `idx_awb_number` (`awb_number`)
 ) ENGINE=' . _MYSQL_ENGINE_ . ' DEFAULT CHARSET=utf8;';
 
 $sql[] = 'CREATE TABLE IF NOT EXISTS `' . _DB_PREFIX_ . 'globinary_awb_dpd_sites` (
