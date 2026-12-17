@@ -32,13 +32,16 @@ class Globinaryawbtracking extends Module
         'actionObjectAddressUpdateAfter',
     );
 
+    /** Hidden back-office tab behind the AWB ajax controller (employee login + admin token). */
+    const BO_AJAX_TAB = 'AdminGlobinaryAwbAjax';
+
     protected $config_form = false;
 
     public function __construct()
     {
         $this->name = 'globinaryawbtracking';
         $this->tab = 'shipping_logistics';
-        $this->version = '1.7.0';
+        $this->version = '1.7.1';
         $this->author = 'Globinary';
         $this->need_instance = 0;
         $this->bootstrap = true;
@@ -144,7 +147,8 @@ class Globinaryawbtracking extends Module
             && $this->registerHook('displayAdminOrderTabLink')
             && $this->registerHook('displayAdminOrderTabContent')
             && $this->registerHook('displayAdminOrderSide')
-            && $this->registerHook(self::FO_HOOKS);
+            && $this->registerHook(self::FO_HOOKS)
+            && $this->installBoAjaxTab();
 
         if ($prevHandler !== null) {
             restore_error_handler();
@@ -205,6 +209,11 @@ class Globinaryawbtracking extends Module
         }
 
         include(dirname(__FILE__) . '/sql/uninstall.php');
+
+        $idTab = (int)Tab::getIdFromClassName(self::BO_AJAX_TAB);
+        if ($idTab) {
+            (new Tab($idTab))->delete();
+        }
 
         return parent::uninstall();
     }
@@ -680,6 +689,64 @@ class Globinaryawbtracking extends Module
         }
 
         return $values;
+    }
+
+    /** Hidden tab for the BO ajax controller; profiles that can see orders get the same access. */
+    public function installBoAjaxTab()
+    {
+        $idTab = (int)Tab::getIdFromClassName(self::BO_AJAX_TAB);
+        $tab = new Tab($idTab ?: null);
+        $tab->class_name = self::BO_AJAX_TAB;
+        $tab->module = $this->name;
+        $tab->id_parent = -1;
+        $tab->active = 1;
+        foreach (Language::getLanguages(false) as $lang) {
+            $tab->name[(int)$lang['id_lang']] = 'Globinary AWB ajax';
+        }
+        if (!$tab->save()) {
+            return false;
+        }
+
+        $db = Db::getInstance();
+        $ordersSlug = 'ROLE_MOD_TAB_ADMINORDERS_';
+        $ownSlug = 'ROLE_MOD_TAB_' . strtoupper(self::BO_AJAX_TAB) . '_';
+        foreach (array('CREATE', 'READ', 'UPDATE', 'DELETE') as $action) {
+            $own = (int)$db->getValue('SELECT `id_authorization_role` FROM `' . _DB_PREFIX_ . 'authorization_role` WHERE `slug` = "' . pSQL($ownSlug . $action) . '"');
+            $orders = (int)$db->getValue('SELECT `id_authorization_role` FROM `' . _DB_PREFIX_ . 'authorization_role` WHERE `slug` = "' . pSQL($ordersSlug . $action) . '"');
+            if ($own && $orders) {
+                $db->execute('INSERT IGNORE INTO `' . _DB_PREFIX_ . 'access` (`id_profile`, `id_authorization_role`)
+                    SELECT `id_profile`, ' . $own . ' FROM `' . _DB_PREFIX_ . 'access` WHERE `id_authorization_role` = ' . $orders);
+            }
+        }
+
+        return true;
+    }
+
+    /** Back-office AWB actions, reached only through AdminGlobinaryAwbAjaxController. */
+    public function handleBoAjax($action)
+    {
+        switch ($action) {
+            case 'issue_awb':
+                return $this->processIssueAwb();
+            case 'delete_awb':
+                return $this->deleteAwb();
+            case 'call_courier':
+                return $this->callCourier();
+            case 'call_courier_list':
+                return $this->callCourierList();
+            case 'print_awb':
+                return $this->printAwb();
+            case 'update_awb_status':
+                return $this->updateAwbStatus();
+            case 'get_right_site_id':
+                return $this->getRightSiteId();
+            case 'get_all_cities':
+                return $this->getAllCities();
+            case 'calculate_price':
+                return $this->calculatePrice();
+            default:
+                return json_encode(array('success' => false, 'message' => 'Unknown action'));
+        }
     }
 
     public function hookDisplayOrderDetail($params)
@@ -1259,7 +1326,8 @@ public function hookDisplayAdminOrderTabContent($params)
             'carrier_names' => $carrierNames,
             'awb_recipient_name' => $this->buildAwbRecipientName($deliveryAddress),
             'smartbill_auto' => (bool)Configuration::get('GLOBINARYAWB_SMARTBILL_AUTO', false),
-            'awb_ajax_url' => $this->context->link->getModuleLink($this->name, 'ajax', array(), true),
+            'awb_ajax_url' => $this->context->link->getAdminLink(self::BO_AJAX_TAB),
+            'awb_ajax_token' => Tools::getAdminTokenLite(self::BO_AJAX_TAB),
         ));
 
         return $this->display(__FILE__, 'views/templates/hook/admin_order_content.tpl');

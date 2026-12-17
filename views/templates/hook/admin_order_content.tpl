@@ -533,7 +533,7 @@ function renderExtraPackages() {
                     action: 'get_right_site_id',
                     dpd_city: dpdCity,
                     dpd_county: dpdCounty,
-                    token: "{Tools::hash(Configuration::get('PS_SHOP_NAME'))}"
+                    token: "{$awb_ajax_token|escape:'javascript':'UTF-8'}"
                 },
                 dataType: 'json',
                 success: function (response) {
@@ -608,7 +608,7 @@ function renderExtraPackages() {
                 data: {
                     action: 'get_all_cities',
                     county: selectedCounty,
-                    token: "{Tools::hash(Configuration::get('PS_SHOP_NAME'))}"
+                    token: "{$awb_ajax_token|escape:'javascript':'UTF-8'}"
                 },
                 dataType: 'json',
                 success: function (response) {
@@ -656,7 +656,7 @@ function renderExtraPackages() {
                 type: 'POST',
                 data: $('#dpd-courier-form').serialize() +
                     '&action=issue_awb&issueButtonIs=' + issueType +
-                    '&token=' + '{Tools::hash(Configuration::get('PS_SHOP_NAME'))}',
+                    '&token=' + '{$awb_ajax_token|escape:'javascript':'UTF-8'}',
                 dataType: 'json',
                 success: function(response) {
                     if (!response.success) {
@@ -698,7 +698,7 @@ function renderExtraPackages() {
 	            $.ajax({
                 url: "{$awb_ajax_url|escape:'javascript':'UTF-8'}",
                 type: 'POST',
-                data: $('#dpd-courier-form').serialize() + '&action=calculate_price&token=' + '{Tools::hash(Configuration::get('PS_SHOP_NAME'))}',
+                data: $('#dpd-courier-form').serialize() + '&action=calculate_price&token=' + '{$awb_ajax_token|escape:'javascript':'UTF-8'}',
                 dataType: 'json',
                 timeout: 30000,
                 success: function(response) {
@@ -808,7 +808,7 @@ function renderExtraPackages() {
                     action: 'delete_awb',
                     id_order: '{$order_id}',
                     awb_number: awbNumber,
-                    token: "{Tools::hash(Configuration::get('PS_SHOP_NAME'))}"
+                    token: "{$awb_ajax_token|escape:'javascript':'UTF-8'}"
                 },
                 dataType: 'json',
                 success: function (response) {
@@ -843,7 +843,7 @@ function renderExtraPackages() {
                 data: {
                     action: 'update_awb_status',
                     awb_number: awbNumber,
-                    token: "{Tools::hash(Configuration::get('PS_SHOP_NAME'))}"
+                    token: "{$awb_ajax_token|escape:'javascript':'UTF-8'}"
                 },
                 dataType: 'json',
                 success: function (response) {
@@ -882,7 +882,7 @@ function renderExtraPackages() {
                     action: 'print_awb',
                     awb_number: awbNumber,
                     format: printFormat,
-                    token: "{Tools::hash(Configuration::get('PS_SHOP_NAME'))}"
+                    token: "{$awb_ajax_token|escape:'javascript':'UTF-8'}"
                 },
                 xhrFields: {
                     responseType: 'blob'

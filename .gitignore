@@ -11,3 +11,7 @@ data/*.sqlite3
 
 # Large binary docs kept out of source by default
 data/*.pdf
+
+# Courier API documentation (third-party copyright): keep local, link to the providers instead
+data/API-Restful-DSC_*.txt
+data/Sameday-API-documentation-*.txt
