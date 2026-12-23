@@ -14,6 +14,8 @@
   max-height: 290px;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
+  /* scrolling past the end of a long list must not scroll the page */
+  overscroll-behavior: contain;
   list-style: none;
   background: #fff;
   border: 1px solid #ccc;

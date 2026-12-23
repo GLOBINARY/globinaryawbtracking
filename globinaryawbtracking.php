@@ -41,7 +41,7 @@ class Globinaryawbtracking extends Module
     {
         $this->name = 'globinaryawbtracking';
         $this->tab = 'shipping_logistics';
-        $this->version = '1.7.1';
+        $this->version = '1.7.2';
         $this->author = 'Globinary';
         $this->need_instance = 0;
         $this->bootstrap = true;

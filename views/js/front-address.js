@@ -20,7 +20,6 @@
     return;
   }
   var t = cfg.i18n || {};
-  var MAX_RESULTS = 60;
   var cache = {};
   var uid = 0;
 
@@ -156,6 +155,8 @@
               key: key,
               words: key.split(' ')
             };
+          }).sort(function (a, b) {
+            return a.key.localeCompare(b.key) || String(a.municipality).localeCompare(String(b.municipality));
           });
         })
         .catch(function (e) {
@@ -227,7 +228,13 @@
     });
     this.city.addEventListener('focus', function () {
       if (self.isRomania()) {
-        self.open();
+        self.open(true);
+      }
+    });
+    // The field keeps focus after a pick, so a second click has to reopen the list.
+    this.city.addEventListener('click', function () {
+      if (self.list.hidden && self.isRomania()) {
+        self.open(true);
       }
     });
     this.city.addEventListener('keydown', function (e) {
@@ -307,7 +314,7 @@
         return;
       }
       if (document.activeElement === self.city) {
-        self.open();
+        self.open(true);
       } else {
         self.settle(true);
       }
@@ -325,10 +332,8 @@
     var qs = stripPrefix(q);
     var items = this.items || [];
     if (!qs) {
-      // Empty query: towns first, then everything alphabetically.
-      return items.filter(function (it) { return it.town; })
-        .concat(items.filter(function (it) { return !it.town; }))
-        .slice(0, MAX_RESULTS);
+      // Empty query: the whole county, A-Z, for customers who would rather scroll than type.
+      return items.slice();
     }
     var scored = [];
     for (var i = 0; i < items.length; i++) {
@@ -354,10 +359,18 @@
     scored.sort(function (a, b) {
       return a[0] - b[0] || a[1].key.localeCompare(b[1].key);
     });
-    return scored.slice(0, MAX_RESULTS).map(function (s) { return s[1]; });
+    return scored.map(function (s) { return s[1]; });
   };
 
-  Picker.prototype.open = function () {
+  /** The locality already picked and still shown in the field, if any. */
+  Picker.prototype.pickedItem = function () {
+    var id = this.site ? this.site.value : '';
+    var key = stripPrefix(norm(this.city.value));
+    return (this.items || []).filter(function (it) { return it.id === id && it.key === key; })[0] || null;
+  };
+
+  /** `browse`: opened by focus or click (not by typing), so never leave the customer without a list. */
+  Picker.prototype.open = function (browse) {
     if (!this.isRomania()) {
       return;
     }
@@ -369,8 +382,9 @@
       this.close();
       return;
     }
-    this.matches = this.search(this.city.value);
-    if (!this.matches.length && this.items.length === 1) {
+    // After a pick, show the whole county again (scrolled to the pick), not just that one name.
+    this.matches = this.search(this.pickedItem() ? '' : this.city.value);
+    if (!this.matches.length && (browse || this.items.length === 1)) {
       // Single-locality county (Bucuresti): "Sector 3" etc. is fine, offer the locality anyway.
       this.matches = this.items.slice();
     }
@@ -424,6 +438,13 @@
     });
     list.hidden = false;
     this.city.setAttribute('aria-expanded', 'true');
+    var selected = list.querySelector('li[aria-selected="true"]');
+    if (selected) {
+      this.active = +selected.dataset.index;
+      selected.classList.add('is-active');
+      this.city.setAttribute('aria-activedescendant', selected.id);
+    }
+    list.scrollTop = selected ? Math.max(0, selected.offsetTop - selected.offsetHeight) : 0;
     if (matches.length) {
       this.live.textContent = (t.results || '%d').replace('%d', matches.length);
     }
